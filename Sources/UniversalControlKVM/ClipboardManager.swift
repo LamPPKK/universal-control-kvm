@@ -4,6 +4,7 @@ import Foundation
 @MainActor
 public final class ClipboardManager {
     private var lastSeenChangeCount: Int
+    private var lastReceivedFromWindows: String?
     public private(set) var hasFreshMacClipboard: Bool = false
 
     public init() {
@@ -17,10 +18,25 @@ public final class ClipboardManager {
         guard currentCount != lastSeenChangeCount else { return }
         lastSeenChangeCount = currentCount
         if let text = currentText(), !text.isEmpty {
-            hasFreshMacClipboard = true
+            if text == lastReceivedFromWindows {
+                hasFreshMacClipboard = false
+            } else {
+                lastReceivedFromWindows = nil
+                hasFreshMacClipboard = true
+            }
         } else {
+            lastReceivedFromWindows = nil
             hasFreshMacClipboard = false
         }
+    }
+
+    public func applyFromWindows(_ text: String) {
+        lastReceivedFromWindows = text
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        lastSeenChangeCount = pb.changeCount
+        hasFreshMacClipboard = false
     }
 
     public func currentText() -> String? {

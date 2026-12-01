@@ -41,6 +41,9 @@ fi
 cp "${BIN_PATH}" "${MACOS_DIR}/${PRODUCT_NAME}"
 chmod +x "${MACOS_DIR}/${PRODUCT_NAME}"
 cp "${ROOT_DIR}/Resources/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
+if [[ -d "${ROOT_DIR}/WindowsHelper" ]]; then
+    cp -R "${ROOT_DIR}/WindowsHelper" "${RESOURCES_DIR}/WindowsHelper"
+fi
 
 cat > "${CONTENTS_DIR}/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -64,7 +67,7 @@ cat > "${CONTENTS_DIR}/Info.plist" <<'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.6.0</string>
+    <string>1.7.0</string>
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>LSMinimumSystemVersion</key>

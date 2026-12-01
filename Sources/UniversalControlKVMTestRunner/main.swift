@@ -391,8 +391,94 @@ runTest("testBuildWindowsSetClipboardCommandBase64") {
     expect(cmd.contains("Set-Clipboard"), "PowerShell command must invoke Set-Clipboard")
 }
 
+runTest("testCustomHIDPacketEncoding") {
+    let payload: [UInt8] = [0x55, 0x43, 0x01, 0x02]
+    let pkt = CH9329Protocol.customHIDPacket(payload: payload)
+    expect(pkt[0] == 0x57 && pkt[1] == 0xAB, "Custom HID packet header must be 0x57 0xAB")
+    expect(pkt[3] == 0x06, "Custom HID command must be 0x06")
+    expect(pkt[4] == 4, "Payload length byte must match payload count")
+    expect(pkt.count == 10, "5-byte header + 4 payload + 1 checksum = 10 bytes")
+
+    // Exceeding 64 bytes clamps cleanly to 64 bytes
+    let oversized = [UInt8](repeating: 0xAA, count: 80)
+    let clamped = CH9329Protocol.customHIDPacket(payload: oversized)
+    expect(clamped[4] == 64 && clamped.count == 70, "Oversized Custom HID payload must clamp to 64 bytes")
+}
+
+runTest("testParseParaCfgResponse") {
+    var cfgData = [UInt8](repeating: 0x00, count: 50)
+    cfgData[0] = 0x80 // Mode 0 (software flag 0x80 | 0x00)
+    cfgData[1] = 0x00 // Protocol mode
+    cfgData[11] = 0x86 // VID low (0x1A86)
+    cfgData[12] = 0x1A // VID high
+    cfgData[13] = 0x29 // PID low (0xE129)
+    cfgData[14] = 0xE1 // PID high
+    let pkt = CH9329Protocol.buildPacket(cmd: 0x88, data: cfgData)
+    let parsed = CH9329Protocol.parseParaCfgResponse([0xFF, 0x00] + pkt)
+    expect(parsed != nil, "Valid 50-byte para cfg response should parse")
+    expect(parsed?.workMode == 0 && parsed?.supportsCustomHID == true, "Mode 0 should enable Custom HID")
+    expect(parsed?.vid == 0x1A86 && parsed?.pid == 0xE129, "VID/PID should decode little-endian")
+
+    cfgData[0] = 0x02 // Mode 2 (Keyboard+Mouse only)
+    let mode2Pkt = CH9329Protocol.buildPacket(cmd: 0x88, data: cfgData)
+    let parsed2 = CH9329Protocol.parseParaCfgResponse(mode2Pkt)
+    expect(parsed2?.workMode == 2 && parsed2?.supportsCustomHID == false, "Mode 2 should report supportsCustomHID == false")
+}
+
+runTest("testUCHIDClipboardFragmentationAndReassembly") {
+    let original = "Xin chào Việt Nam! Đây là nội dung UTF-8 dài hơn 56 bytes để test chia nhiều gói CH9329 Custom HID 🚀✨"
+    let frames = HIDClipboardCodec.encodeText(original, msgId: 42)
+    expect(frames.count >= 2, "Long Vietnamese UTF-8 string should split across multiple UC-HID chunks")
+
+    let parser = HIDSerialStreamParser()
+    var stream: [UInt8] = []
+    // Interleave regular CH9329 keyboard/mouse ACK frames + noise before/between chunks
+    stream.append(contentsOf: [0x99, 0x57]) // leading noise
+    stream.append(contentsOf: CH9329Protocol.buildPacket(cmd: 0x82, data: [0x00])) // kb ACK
+
+    for (idx, frame) in frames.enumerated() {
+        var padded = frame.encode()
+        if padded.count < 64 {
+            padded.append(contentsOf: [UInt8](repeating: 0x00, count: 64 - padded.count))
+        }
+        let ch9329Rx = CH9329Protocol.buildPacket(cmd: CH9329Protocol.cmdReadCustomHID, data: padded)
+        stream.append(contentsOf: ch9329Rx)
+        if idx == 0 {
+            stream.append(contentsOf: CH9329Protocol.buildPacket(cmd: 0x84, data: [0x00])) // mouse ACK
+        }
+    }
+
+    // Feed in fragmented slices simulating real UART serial reads
+    var events: [HIDBridgeEvent] = []
+    var cursor = 0
+    while cursor < stream.count {
+        let nextEnd = min(stream.count, cursor + 17)
+        events.append(contentsOf: parser.feed(Array(stream[cursor..<nextEnd])))
+        cursor = nextEnd
+    }
+
+    expect(events == [.clipboardText(original)], "Parser should reassemble full UTF-8 clipboard despite padding, noise, and interleaved ACKs")
+    expect(parser.lastCompletedMsgId == 42, "Parser should track completed msgId")
+}
+
+runTest("testUCHIDHelloAndBadChecksumRejection") {
+    let hello = HIDClipboardCodec.encodeHello(info: "win-1920x1080", ack: true, msgId: 7)
+    var raw = hello.encode()
+    let decoded = UCHIDFrame.decode(raw)
+    expect(decoded == hello, "HelloAck frame should decode cleanly")
+
+    // Corrupt checksum
+    raw[7] ^= 0xFF
+    expect(UCHIDFrame.decode(raw) == nil, "Corrupted UC-HID checksum must be rejected")
+
+    let parser = HIDSerialStreamParser()
+    let helloRx = CH9329Protocol.buildPacket(cmd: CH9329Protocol.cmdReadCustomHID, data: hello.encode())
+    let events = parser.feed(helloRx)
+    expect(events == [.helloAck(info: "win-1920x1080")], "Stream parser should emit helloAck with payload")
+}
+
 if failureCount > 0 {
     fputs("Total failures: \(failureCount)\n", stderr)
     exit(1)
 }
-print("All 17 tests passed.")
+print("All 21 tests passed.")

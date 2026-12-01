@@ -77,9 +77,14 @@ Global keyboard and mouse interception (`CGEventTap`) requires explicit macOS pr
    - `⌃⌥W` (configurable to `⌃⌥Space` or `⌃⌥Tab`): Manual toggle between Mac and Windows.
    - `⌃⌥V`: Type the current Mac ASCII clipboard directly into the focused Windows field.
    - `⌃⌥Esc`: Emergency return to macOS (always cancels active typing, releases all held keys, unhides the Mac cursor, and restores input source).
-5. **Clipboard (Mac → Windows):**
-   - **Smart Paste:** Copy ASCII text on Mac, move onto Windows, and press `Ctrl+V` (or `⌘V` with **Swap Command ↔ Ctrl** enabled). Universal Control KVM automatically types the fresh Mac clipboard once, then returns `Ctrl+V` to Windows native paste (or whenever you press `Ctrl+C` / `Ctrl+X` on Windows).
-   - **Unicode / Vietnamese Sync:** Click **Sync Unicode** in the menu bar popover to push UTF-8 text (such as Vietnamese or emoji) into the Windows clipboard via a Base64-encoded PowerShell `Set-Clipboard` command (`Win+R`), requiring zero Windows software.
+5. **Clipboard Sync (`CH9329 HID`):**
+   - **2-Way Hardware HID Bridge (Recommended, no LAN/Wi-Fi required, VPN-safe):**
+     - Click **Windows Helper (.ps1)** in the menu bar popover to reveal [WindowsHelper/UniversalControlKVM-HIDHelper.ps1](WindowsHelper/UniversalControlKVM-HIDHelper.ps1) and [WindowsHelper/Start-HIDHelper.bat](WindowsHelper/Start-HIDHelper.bat).
+     - Copy both files to your Windows PC and double-click `Start-HIDHelper.bat` (pure user-mode PowerShell, no admin rights or `.sys` driver needed). Requires CH9329 in **Mode 0** (Keyboard + Mouse + Custom HID).
+     - Copying text (ASCII, Vietnamese UTF-8, emoji) on Windows pushes it straight to macOS over the USB HID cable; crossing from Mac to Windows automatically pushes fresh Mac text to Windows so standard `Ctrl+V` / `⌘V` works seamlessly both ways.
+   - **1-Way Zero-Install Fallback (Mac → Windows):** When the Windows HID Helper is not running:
+     - **Smart Paste:** Copy ASCII text on Mac, move onto Windows, and press `Ctrl+V` (or `⌘V` with **Swap Command ↔ Ctrl**). Universal Control KVM types the fresh Mac clipboard once, then returns `Ctrl+V` to Windows native paste.
+     - **Unicode / Vietnamese Sync:** Click **Sync Unicode** in the menu bar popover to push UTF-8 text into the Windows clipboard via a Base64-encoded PowerShell `Set-Clipboard` command (`Win+R`).
 
 ---
 

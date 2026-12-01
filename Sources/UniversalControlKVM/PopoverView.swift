@@ -412,8 +412,39 @@ public struct PopoverView: View {
     private var clipboardSection: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 7) {
-                Toggle("Smart Paste (auto-type Mac ASCII on Ctrl+V / ⌘V)", isOn: $state.smartClipboardPaste)
-                    .font(.callout)
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(
+                            state.isHIDHelperConnected
+                                ? Color.green
+                                : ((state.chipConfig?.supportsCustomHID == false) ? Color.orange : Color.secondary.opacity(0.6))
+                        )
+                        .frame(width: 7, height: 7)
+
+                    if state.isHIDHelperConnected {
+                        let extra = (state.hidHelperInfo?.isEmpty == false) ? " • \(state.hidHelperInfo!)" : ""
+                        Text("2-Way CH9329 HID Bridge Active\(extra)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.green)
+                    } else if let cfg = state.chipConfig, !cfg.supportsCustomHID {
+                        Text("\(cfg.modeLabel) — Custom HID disabled (1-Way fallback)")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text("Windows HID Helper not detected (1-Way fallback)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+
+                Toggle(
+                    state.isHIDHelperConnected
+                        ? "Auto-sync Mac clipboard on edge crossing (HID)"
+                        : "Smart Paste (auto-type Mac ASCII on Ctrl+V / ⌘V)",
+                    isOn: $state.smartClipboardPaste
+                )
+                .font(.callout)
 
                 HStack(spacing: 6) {
                     if state.clipboardPreview.isEmpty {
@@ -440,17 +471,37 @@ public struct PopoverView: View {
                 }
 
                 HStack(spacing: 6) {
-                    Button("Type (⌃⌥V)") {
-                        state.pasteClipboardToWindows()
-                    }
-                    .disabled(!state.isConnected || state.clipboardPreview.isEmpty || !state.clipboardIsASCII || state.isTypingClipboard)
-                    .help("Type Mac ASCII clipboard directly into the active Windows field")
+                    if state.isHIDHelperConnected {
+                        Button("Send via HID") {
+                            state.sendClipboardViaHID()
+                        }
+                        .disabled(!state.isConnected || state.clipboardPreview.isEmpty || state.isTypingClipboard)
+                        .help("Push Mac clipboard (ASCII or Unicode) directly to Windows via CH9329 Custom HID")
 
-                    Button("Sync Unicode") {
-                        state.syncUnicodeClipboardToWindows()
+                        Button("Ping") {
+                            state.pingHIDHelper()
+                        }
+                        .disabled(!state.isConnected || state.isTypingClipboard)
+                        .help("Check Windows HID Helper connection over CH9329")
+                    } else {
+                        Button("Type (⌃⌥V)") {
+                            state.pasteClipboardToWindows()
+                        }
+                        .disabled(!state.isConnected || state.clipboardPreview.isEmpty || !state.clipboardIsASCII || state.isTypingClipboard)
+                        .help("Type Mac ASCII clipboard directly into the active Windows field")
+
+                        Button("Sync Unicode") {
+                            state.syncUnicodeClipboardToWindows()
+                        }
+                        .disabled(!state.isConnected || state.clipboardPreview.isEmpty || state.isTypingClipboard)
+                        .help("Push UTF-8 / Vietnamese text to Windows clipboard via Win+R PowerShell")
+
+                        Button("Ping HID") {
+                            state.pingHIDHelper()
+                        }
+                        .disabled(!state.isConnected || state.isTypingClipboard)
+                        .help("Probe Windows HID Helper over CH9329 Custom HID")
                     }
-                    .disabled(!state.isConnected || state.clipboardPreview.isEmpty || state.isTypingClipboard)
-                    .help("Push UTF-8 / Vietnamese text to Windows clipboard via Win+R PowerShell")
 
                     if state.isTypingClipboard {
                         Spacer()
@@ -469,10 +520,20 @@ public struct PopoverView: View {
                     }
                 }
                 .controlSize(.small)
+
+                HStack {
+                    Button("Windows Helper (.ps1)") {
+                        state.revealWindowsHelperInFinder()
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                    .help("Reveal the 1-file user-mode Windows HID Helper script in Finder")
+                    Spacer()
+                }
             }
             .padding(.vertical, 2)
         } label: {
-            Text("Clipboard (Mac → Windows)")
+            Text("Clipboard Sync (CH9329 HID)")
                 .font(.caption.weight(.semibold))
         }
     }
@@ -502,7 +563,7 @@ public struct PopoverView: View {
                 .foregroundStyle(state.isEventTapActive ? Color.secondary : Color.orange)
 
             HStack {
-                Text("v1.6.0 • Emergency return: ⌃⌥Esc")
+                Text("v1.7.0 • Emergency return: ⌃⌥Esc")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
 

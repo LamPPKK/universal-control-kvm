@@ -136,6 +136,9 @@ public final class AppState: ObservableObject {
     @Published public private(set) var isControllingWindows: Bool = false
     @Published public private(set) var isProbing: Bool = false
     @Published public private(set) var chipInfo: CH9329ChipInfo?
+    @Published public private(set) var chipConfig: CH9329ChipConfig?
+    @Published public private(set) var isHIDHelperConnected: Bool = false
+    @Published public private(set) var hidHelperInfo: String?
     @Published public private(set) var hasAccessibilityPermission: Bool = false
     @Published public private(set) var hasInputMonitoringPermission: Bool = false
     @Published public private(set) var isEventTapActive: Bool = false
@@ -161,6 +164,7 @@ public final class AppState: ObservableObject {
     private var autoConnectTimer: Timer?
     private var screenObserver: NSObjectProtocol?
     private var userDisconnectedManually: Bool = false
+    private var lastHIDHelperSeenTime: Date?
 
     private enum Keys {
         static let selectedPort = "UniversalControlKVM.selectedPort"
@@ -270,6 +274,24 @@ public final class AppState: ObservableObject {
             }
         }
 
+        self.controller.onHIDHelperDetected = { [weak self] info in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.isHIDHelperConnected = true
+                self.hidHelperInfo = info.isEmpty ? nil : info
+                self.lastHIDHelperSeenTime = Date()
+            }
+        }
+
+        self.controller.onHIDClipboardReceived = { [weak self] text in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.clipboardManager.applyFromWindows(text)
+                self.refreshClipboardPreview()
+                self.statusMessage = "Received \(text.count) chars from Windows via CH9329 HID."
+            }
+        }
+
         self.interceptor.onRequestSmartPaste = { [weak self] in
             self?.handleSmartPaste() ?? false
         }
@@ -291,6 +313,16 @@ public final class AppState: ObservableObject {
                 if active {
                     self.clipboardManager.pollMacClipboardChange()
                     self.refreshClipboardPreview()
+                    if self.isHIDHelperConnected {
+                        if self.smartClipboardPaste,
+                           self.clipboardManager.hasFreshMacClipboard,
+                           let text = self.clipboardManager.currentText() {
+                            self.clipboardManager.consumeFreshClipboard()
+                            self.sendClipboardViaHID(text)
+                        }
+                    } else {
+                        self.controller.sendHIDHello()
+                    }
                     if self.autoSwitchEnglishOnWindows {
                         self.inputSourceManager.switchToEnglish()
                     }
@@ -534,17 +566,26 @@ public final class AppState: ObservableObject {
         do {
             let info = try controller.connect(port: selectedPort, baudrate: baudrate)
             chipInfo = info
+            chipConfig = controller.chipConfig
             isConnected = true
             if let info = info {
                 let usbState = info.usbConnected ? "USB connected to Windows" : "Windows USB not detected"
-                statusMessage = "CH9329 \(info.versionString) • \(usbState)"
+                let modeText = chipConfig.map { " • \($0.modeLabel)" } ?? ""
+                statusMessage = "CH9329 \(info.versionString) • \(usbState)\(modeText)"
             } else {
                 statusMessage = "Opened \(selectedPort) (\(baudrate) bps) — GetInfo not supported (HID still active)"
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                guard let self = self, self.isConnected else { return }
+                self.controller.sendHIDHello()
             }
             onStatusUpdate?(isConnected, isControllingWindows)
         } catch {
             isConnected = false
             chipInfo = nil
+            chipConfig = nil
+            isHIDHelperConnected = false
+            hidHelperInfo = nil
             errorMessage = error.localizedDescription
             onStatusUpdate?(false, false)
         }
@@ -559,6 +600,10 @@ public final class AppState: ObservableObject {
         isConnected = false
         isControllingWindows = false
         chipInfo = nil
+        chipConfig = nil
+        isHIDHelperConnected = false
+        hidHelperInfo = nil
+        lastHIDHelperSeenTime = nil
         statusMessage = "Disconnected"
         onStatusUpdate?(false, false)
     }
@@ -675,6 +720,9 @@ public final class AppState: ObservableObject {
     }
 
     private func handleSmartPaste() -> Bool {
+        if isHIDHelperConnected {
+            return false
+        }
         clipboardManager.pollMacClipboardChange()
         refreshClipboardPreview()
         guard clipboardManager.hasFreshMacClipboard,
@@ -750,6 +798,66 @@ public final class AppState: ObservableObject {
 
     public func stopClipboardTyping() {
         controller.cancelTyping()
+    }
+
+    public func sendClipboardViaHID(_ overrideText: String? = nil) {
+        guard isConnected else {
+            errorMessage = "Connect a serial port before sending clipboard via HID."
+            return
+        }
+        let text: String
+        if let overrideText = overrideText, !overrideText.isEmpty {
+            text = overrideText
+        } else {
+            clipboardManager.pollMacClipboardChange()
+            refreshClipboardPreview()
+            guard let current = clipboardManager.currentText() else {
+                statusMessage = "Mac clipboard has no text to send."
+                return
+            }
+            clipboardManager.consumeFreshClipboard()
+            text = current
+        }
+
+        errorMessage = nil
+        statusMessage = "Sending \(text.utf8.count) bytes to Windows via CH9329 Custom HID…"
+        controller.sendHIDClipboardText(text) { [weak self] completed, byteCount in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.statusMessage = completed
+                    ? "Synced \(byteCount) bytes to Windows clipboard via HID."
+                    : "HID clipboard transfer cancelled."
+            }
+        }
+    }
+
+    public func pingHIDHelper() {
+        guard isConnected else {
+            errorMessage = "Connect a serial port before pinging Windows HID Helper."
+            return
+        }
+        errorMessage = nil
+        statusMessage = "Pinging Windows HID Helper over CH9329…"
+        controller.sendHIDHello()
+    }
+
+    public func revealWindowsHelperInFinder() {
+        let candidates: [URL?] = [
+            Bundle.main.resourceURL?.appendingPathComponent("WindowsHelper/UniversalControlKVM-HIDHelper.ps1"),
+            URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+                .appendingPathComponent("WindowsHelper/UniversalControlKVM-HIDHelper.ps1"),
+            Bundle.main.bundleURL
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent("WindowsHelper/UniversalControlKVM-HIDHelper.ps1")
+        ]
+        for case let url? in candidates {
+            if FileManager.default.fileExists(atPath: url.path) {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                return
+            }
+        }
+        errorMessage = "Could not locate WindowsHelper/UniversalControlKVM-HIDHelper.ps1."
     }
 
     public func shutdown() {

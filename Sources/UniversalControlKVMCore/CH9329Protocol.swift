@@ -25,6 +25,34 @@ public struct CH9329ChipInfo: Equatable {
     }
 }
 
+public struct CH9329ChipConfig: Equatable {
+    public let workMode: UInt8
+    public let serialMode: UInt8
+    public let vid: UInt16
+    public let pid: UInt16
+
+    public var supportsCustomHID: Bool {
+        workMode == 0 || workMode == 3
+    }
+
+    public var modeLabel: String {
+        switch workMode {
+        case 0: return "Mode 0 (KB+Mouse+Custom HID)"
+        case 1: return "Mode 1 (Keyboard)"
+        case 2: return "Mode 2 (KB+Mouse)"
+        case 3: return "Mode 3 (Custom HID)"
+        default: return "Mode \(workMode)"
+        }
+    }
+
+    public init(workMode: UInt8, serialMode: UInt8, vid: UInt16, pid: UInt16) {
+        self.workMode = workMode
+        self.serialMode = serialMode
+        self.vid = vid
+        self.pid = pid
+    }
+}
+
 public enum CH9329Protocol {
     public static let head1: UInt8 = 0x57
     public static let head2: UInt8 = 0xAB
@@ -32,6 +60,9 @@ public enum CH9329Protocol {
     public static let cmdSendKeyboard: UInt8 = 0x02
     public static let cmdSendMouseAbs: UInt8 = 0x04
     public static let cmdSendMouseRel: UInt8 = 0x05
+    public static let cmdSendCustomHID: UInt8 = 0x06
+    public static let cmdReadCustomHID: UInt8 = 0x87
+    public static let cmdGetParaCfg: UInt8 = 0x08
 
     public static func buildPacket(cmd: UInt8, data: [UInt8], addr: UInt8 = 0x00) -> [UInt8] {
         var packet: [UInt8] = [head1, head2, addr, cmd, UInt8(data.count)]
@@ -43,6 +74,15 @@ public enum CH9329Protocol {
 
     public static func getInfoPacket(addr: UInt8 = 0x00) -> [UInt8] {
         buildPacket(cmd: cmdGetInfo, data: [], addr: addr)
+    }
+
+    public static func customHIDPacket(payload: [UInt8], addr: UInt8 = 0x00) -> [UInt8] {
+        let trimmed = payload.count > 64 ? Array(payload.prefix(64)) : payload
+        return buildPacket(cmd: cmdSendCustomHID, data: trimmed, addr: addr)
+    }
+
+    public static func getParaCfgPacket(addr: UInt8 = 0x00) -> [UInt8] {
+        buildPacket(cmd: cmdGetParaCfg, data: [], addr: addr)
     }
 
     public static func keyboardPacket(modifier: UInt8, keys: [UInt8], addr: UInt8 = 0x00) -> [UInt8] {
@@ -150,6 +190,35 @@ public enum CH9329Protocol {
         return nil
     }
 
+    public static func parseParaCfgResponse(_ bytes: [UInt8]) -> CH9329ChipConfig? {
+        guard bytes.count >= 56 else { return nil }
+
+        for i in 0...(bytes.count - 56) {
+            guard bytes[i] == head1,
+                  bytes[i + 1] == head2,
+                  bytes[i + 3] == 0x88,
+                  bytes[i + 4] == 0x32
+            else {
+                continue
+            }
+
+            let slice = bytes[i..<(i + 55)]
+            let expectedChecksum = UInt8(slice.reduce(0) { ($0 + Int($1)) & 0xFF })
+            guard bytes[i + 55] == expectedChecksum else {
+                continue
+            }
+
+            let dataStart = i + 5
+            let workMode = bytes[dataStart] & 0x0F
+            let serialMode = bytes[dataStart + 1] & 0x0F
+            let vid = UInt16(bytes[dataStart + 11]) | (UInt16(bytes[dataStart + 12]) << 8)
+            let pid = UInt16(bytes[dataStart + 13]) | (UInt16(bytes[dataStart + 14]) << 8)
+            return CH9329ChipConfig(workMode: workMode, serialMode: serialMode, vid: vid, pid: pid)
+        }
+
+        return nil
+    }
+
     private static func signedByte(_ value: Int) -> UInt8 {
         let clamped = max(-127, min(127, value))
         return UInt8(bitPattern: Int8(clamped))
@@ -160,6 +229,7 @@ public final class CH9329Controller {
     private let port = SerialPort()
     private let lock = NSLock()
     private let serialQueue = DispatchQueue(label: "com.lamppkk.UniversalControlKVM.serial", qos: .userInteractive)
+    private let rxQueue = DispatchQueue(label: "com.lamppkk.UniversalControlKVM.rx", qos: .utility)
 
     private var modifiers: UInt8 = 0x00
     private var pressedKeys: [UInt8] = []
@@ -184,8 +254,13 @@ public final class CH9329Controller {
 
     private var isScheduled = false
     private var connected = false
+    private var rxRunning = false
     private var _isTyping = false
     private var typingCancelFlag = false
+    private var nextHIDMsgId: UInt8 = 1
+    private var streamParser = HIDSerialStreamParser()
+
+    public private(set) var chipConfig: CH9329ChipConfig?
 
     public var isTyping: Bool {
         lock.lock()
@@ -208,6 +283,8 @@ public final class CH9329Controller {
 
     public var onWriteError: ((Error) -> Void)?
     public var onTypingStateChanged: ((Bool) -> Void)?
+    public var onHIDHelperDetected: ((String) -> Void)?
+    public var onHIDClipboardReceived: ((String) -> Void)?
 
     public init() {}
 
@@ -237,7 +314,20 @@ public final class CH9329Controller {
 
         try port.write(CH9329Protocol.getInfoPacket())
         let response = port.read(maxBytes: 32, timeoutMs: 180)
-        return CH9329Protocol.parseGetInfoResponse(response)
+        let info = CH9329Protocol.parseGetInfoResponse(response)
+
+        try? port.write(CH9329Protocol.getParaCfgPacket())
+        let cfgBytes = port.read(maxBytes: 80, timeoutMs: 180)
+        let parsedCfg = CH9329Protocol.parseParaCfgResponse(cfgBytes)
+
+        lock.lock()
+        chipConfig = parsedCfg
+        streamParser = HIDSerialStreamParser()
+        rxRunning = true
+        lock.unlock()
+
+        startRXLoop()
+        return info
     }
 
     public static func probe(
@@ -266,6 +356,8 @@ public final class CH9329Controller {
 
         lock.lock()
         let wasConnected = connected
+        let wasRXRunning = rxRunning
+        rxRunning = false
         lock.unlock()
 
         if wasConnected {
@@ -275,9 +367,13 @@ public final class CH9329Controller {
                 usleep(25_000)
             }
         }
+        if wasRXRunning {
+            rxQueue.sync {}
+        }
 
         lock.lock()
         connected = false
+        chipConfig = nil
         _isTyping = false
         typingCancelFlag = false
         modifiers = 0
@@ -605,6 +701,119 @@ public final class CH9329Controller {
         return (true, typed)
     }
 
+    public func sendHIDHello(ack: Bool = false) {
+        lock.lock()
+        guard connected else { lock.unlock(); return }
+        lock.unlock()
+
+        let frame = HIDClipboardCodec.encodeHello(ack: ack)
+        let packet = CH9329Protocol.customHIDPacket(payload: frame.encode())
+        serialQueue.async { [weak self] in
+            guard let self = self else { return }
+            do {
+                try self.port.write(packet)
+            } catch {
+                self.onWriteError?(error)
+            }
+        }
+    }
+
+    private func sendHIDClipboardAck(msgId: UInt8) {
+        lock.lock()
+        guard connected else { lock.unlock(); return }
+        lock.unlock()
+
+        let frame = UCHIDFrame(type: .clipAck, msgId: msgId)
+        let packet = CH9329Protocol.customHIDPacket(payload: frame.encode())
+        serialQueue.async { [weak self] in
+            try? self?.port.write(packet)
+        }
+    }
+
+    public func sendHIDClipboardText(_ text: String, onComplete: ((Bool, Int) -> Void)? = nil) {
+        guard !text.isEmpty else {
+            onComplete?(false, 0)
+            return
+        }
+
+        lock.lock()
+        guard connected, !_isTyping else {
+            lock.unlock()
+            onComplete?(false, 0)
+            return
+        }
+        let msgId = nextHIDMsgId
+        nextHIDMsgId = (nextHIDMsgId == 255) ? 1 : (nextHIDMsgId &+ 1)
+        let frames = HIDClipboardCodec.encodeText(text, msgId: msgId)
+        let totalBytes = frames.reduce(0) { $0 + $1.payload.count }
+        _isTyping = true
+        typingCancelFlag = false
+        let baud = activeBaudrate
+        lock.unlock()
+
+        onTypingStateChanged?(true)
+
+        serialQueue.async { [weak self] in
+            guard let self = self else { return }
+            defer { self.finishTypingState() }
+
+            let pacingUs: useconds_t = (baud >= 115200) ? 12_000 : 75_000
+            for (idx, frame) in frames.enumerated() {
+                if self.shouldAbortTyping() {
+                    onComplete?(false, 0)
+                    return
+                }
+                let packet = CH9329Protocol.customHIDPacket(payload: frame.encode())
+                do {
+                    try self.port.write(packet)
+                } catch {
+                    self.onWriteError?(error)
+                    onComplete?(false, 0)
+                    return
+                }
+                if idx + 1 < frames.count {
+                    usleep(pacingUs)
+                }
+            }
+            onComplete?(true, totalBytes)
+        }
+    }
+
+    private func startRXLoop() {
+        rxQueue.async { [weak self] in
+            guard let self = self else { return }
+            while true {
+                self.lock.lock()
+                let shouldRun = self.connected && self.rxRunning
+                self.lock.unlock()
+                if !shouldRun { break }
+
+                let chunk = self.port.read(maxBytes: 256, timeoutMs: 100)
+                guard !chunk.isEmpty else { continue }
+
+                self.lock.lock()
+                let events = self.streamParser.feed(chunk)
+                let completedMsgId = self.streamParser.lastCompletedMsgId
+                self.lock.unlock()
+
+                for event in events {
+                    switch event {
+                    case .hello(let info):
+                        self.sendHIDHello(ack: true)
+                        self.onHIDHelperDetected?(info)
+                    case .helloAck(let info):
+                        self.onHIDHelperDetected?(info)
+                    case .clipboardText(let text):
+                        self.sendHIDClipboardAck(msgId: completedMsgId)
+                        self.onHIDClipboardReceived?(text)
+                    case .clipboardAck:
+                        break
+                    }
+                }
+            }
+        }
+    }
+
     private func scheduleDrainLocked() {
         guard !isScheduled else { return }
         isScheduled = true
@@ -667,12 +876,6 @@ public final class CH9329Controller {
                 } catch {
                     onWriteError?(error)
                 }
-            }
-
-            writeCounter += 1
-            if writeCounter >= 16 {
-                writeCounter = 0
-                port.flushInput()
             }
 
             if !hasMore && !hasPendingWork() {
