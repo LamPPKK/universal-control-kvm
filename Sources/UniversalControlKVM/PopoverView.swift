@@ -638,7 +638,7 @@ public struct PopoverView: View {
                 .foregroundStyle(state.isEventTapActive ? Color.secondary : Color.orange)
 
             HStack {
-                Text("v1.9.0 • Emergency return: ⌃⌥Esc")
+                Text("v1.9.1 • Emergency return: ⌃⌥Esc")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
 

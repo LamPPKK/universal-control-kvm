@@ -620,8 +620,26 @@ runTest("testDualWindowsPresetCrossingAspectRatio") {
     expect(abs(res.winX - 0.3) < 0.001, "Moving 384 px across 3840-wide dual Windows cluster should advance winX by exact 0.1 (1:1 horizontal speed)")
 }
 
+runTest("testFatalSerialDisconnectErrnoDetection") {
+    expect(SerialPort.isFatalDisconnectErrno(ENXIO), "ENXIO must be fatal disconnect")
+    expect(SerialPort.isFatalDisconnectErrno(EIO), "EIO must be fatal disconnect")
+    expect(SerialPort.isFatalDisconnectErrno(EBADF), "EBADF must be fatal disconnect")
+    expect(SerialPort.isFatalDisconnectErrno(ENODEV), "ENODEV must be fatal disconnect")
+    expect(SerialPort.isFatalDisconnectErrno(EPIPE), "EPIPE must be fatal disconnect")
+
+    expect(!SerialPort.isFatalDisconnectErrno(EAGAIN), "EAGAIN should not trigger disconnect")
+    expect(!SerialPort.isFatalDisconnectErrno(EINTR), "EINTR should not trigger disconnect")
+    expect(!SerialPort.isFatalDisconnectErrno(ETIMEDOUT), "ETIMEDOUT should not trigger disconnect")
+}
+
+runTest("testClosedSerialPortDisconnectDetection") {
+    let port = SerialPort()
+    expect(!port.isDeviceNodePresent(), "Closed SerialPort should report device node absent")
+    expect(port.readEvent(maxBytes: 16, timeoutMs: 10) == .disconnected(EBADF), "Reading closed SerialPort should return .disconnected(EBADF)")
+}
+
 if failureCount > 0 {
     fputs("Total failures: \(failureCount)\n", stderr)
     exit(1)
 }
-print("All 26 tests passed.")
+print("All 28 tests passed.")

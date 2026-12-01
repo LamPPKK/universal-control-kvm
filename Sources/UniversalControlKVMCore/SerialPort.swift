@@ -21,8 +21,15 @@ public enum SerialPortError: LocalizedError {
     }
 }
 
+public enum SerialReadResult: Equatable {
+    case data([UInt8])
+    case timeout
+    case disconnected(Int32)
+}
+
 public final class SerialPort {
     private var fd: Int32 = -1
+    public private(set) var currentPath: String?
 
     public var isOpen: Bool { fd >= 0 }
 
@@ -30,6 +37,15 @@ public final class SerialPort {
 
     deinit {
         close()
+    }
+
+    public static func isFatalDisconnectErrno(_ code: Int32) -> Bool {
+        code == ENXIO || code == EIO || code == EBADF || code == ENODEV || code == EPIPE
+    }
+
+    public func isDeviceNodePresent() -> Bool {
+        guard fd >= 0, let path = currentPath else { return false }
+        return FileManager.default.fileExists(atPath: path)
     }
 
     public static func listPorts() -> [String] {
@@ -111,6 +127,7 @@ public final class SerialPort {
 
         tcflush(descriptor, TCIOFLUSH)
         self.fd = descriptor
+        self.currentPath = path
     }
 
     public func write(_ bytes: [UInt8]) throws {
@@ -144,7 +161,17 @@ public final class SerialPort {
     }
 
     public func read(maxBytes: Int, timeoutMs: Int32) -> [UInt8] {
-        guard fd >= 0, maxBytes > 0 else { return [] }
+        switch readEvent(maxBytes: maxBytes, timeoutMs: timeoutMs) {
+        case .data(let bytes):
+            return bytes
+        case .timeout, .disconnected:
+            return []
+        }
+    }
+
+    public func readEvent(maxBytes: Int, timeoutMs: Int32) -> SerialReadResult {
+        guard fd >= 0 else { return .disconnected(EBADF) }
+        guard maxBytes > 0 else { return .timeout }
 
         var result: [UInt8] = []
         result.reserveCapacity(maxBytes)
@@ -163,10 +190,17 @@ public final class SerialPort {
 
             if ready < 0 {
                 if errno == EINTR { continue }
+                if Self.isFatalDisconnectErrno(errno) {
+                    return result.isEmpty ? .disconnected(errno) : .data(result)
+                }
                 break
             }
             if ready == 0 {
                 break
+            }
+
+            if (pfd.revents & Int16(POLLHUP | POLLERR | POLLNVAL)) != 0 {
+                return result.isEmpty ? .disconnected(ENXIO) : .data(result)
             }
 
             let toRead = min(buffer.count, maxBytes - result.count)
@@ -177,14 +211,22 @@ public final class SerialPort {
 
             if count > 0 {
                 result.append(contentsOf: buffer[0..<count])
-            } else if count < 0 && (errno == EAGAIN || errno == EINTR) {
+            } else if count == 0 {
+                if result.isEmpty && !isDeviceNodePresent() {
+                    return .disconnected(ENXIO)
+                }
+                break
+            } else if errno == EAGAIN || errno == EINTR {
                 continue
             } else {
+                if Self.isFatalDisconnectErrno(errno) {
+                    return result.isEmpty ? .disconnected(errno) : .data(result)
+                }
                 break
             }
         }
 
-        return result
+        return result.isEmpty ? .timeout : .data(result)
     }
 
     public func flushInput() {
@@ -198,5 +240,6 @@ public final class SerialPort {
             Darwin.close(fd)
             fd = -1
         }
+        currentPath = nil
     }
 }

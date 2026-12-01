@@ -520,9 +520,20 @@ public final class AppState: ObservableObject {
         self.controller.onWriteError = { [weak self] error in
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
+                if case SerialPortError.writeFailed(let code) = error,
+                   SerialPort.isFatalDisconnectErrno(code) {
+                    self.handleUnexpectedDisconnect(reason: "USB cable disconnected (errno \(code))")
+                    return
+                }
                 if self.isConnected {
                     self.errorMessage = error.localizedDescription
                 }
+            }
+        }
+
+        self.controller.onDisconnected = { [weak self] reason in
+            Task { @MainActor [weak self] in
+                self?.handleUnexpectedDisconnect(reason: reason)
             }
         }
 
@@ -824,11 +835,21 @@ public final class AppState: ObservableObject {
 
     private func startAutoConnectLoop() {
         autoConnectTimer?.invalidate()
-        autoConnectTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+        autoConnectTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.attemptAutoConnectIfNeeded()
+                self?.monitorConnectionAndAutoConnect()
             }
         }
+    }
+
+    private func monitorConnectionAndAutoConnect() {
+        if isConnected {
+            if !controller.isPortNodePresent {
+                handleUnexpectedDisconnect(reason: "USB cable unplugged")
+            }
+            return
+        }
+        attemptAutoConnectIfNeeded()
     }
 
     private func attemptAutoConnectIfNeeded() {
@@ -899,6 +920,28 @@ public final class AppState: ObservableObject {
         hidHelperInfo = nil
         lastHIDHelperSeenTime = nil
         statusMessage = "Disconnected"
+        onStatusUpdate?(false, false)
+    }
+
+    private func handleUnexpectedDisconnect(reason: String) {
+        guard isConnected else { return }
+        interceptor.setControllingWindows(false)
+        cursorHider.showCursor()
+        inputSourceManager.restorePreviousSource()
+        controller.disconnect()
+        isConnected = false
+        isControllingWindows = false
+        chipInfo = nil
+        chipConfig = nil
+        isHIDHelperConnected = false
+        hidHelperInfo = nil
+        lastHIDHelperSeenTime = nil
+        isWindowsTopologyAutoDetected = false
+        refreshPorts()
+        errorMessage = nil
+        statusMessage = autoConnect
+            ? "USB cable unplugged — waiting to reconnect…"
+            : "USB cable unplugged."
         onStatusUpdate?(false, false)
     }
 

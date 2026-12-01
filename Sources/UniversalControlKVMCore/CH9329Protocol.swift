@@ -281,7 +281,14 @@ public final class CH9329Controller {
         }
     }
 
+    public var isPortNodePresent: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return connected && port.isDeviceNodePresent()
+    }
+
     public var onWriteError: ((Error) -> Void)?
+    public var onDisconnected: ((String) -> Void)?
     public var onTypingStateChanged: ((Bool) -> Void)?
     public var onHIDHelperDetected: ((String) -> Void)?
     public var onHIDClipboardReceived: ((String) -> Void)?
@@ -357,7 +364,7 @@ public final class CH9329Controller {
 
         lock.lock()
         let wasConnected = connected
-        let wasRXRunning = rxRunning
+        let wasPortOpen = port.isOpen
         rxRunning = false
         lock.unlock()
 
@@ -367,8 +374,10 @@ public final class CH9329Controller {
                 self.flushPending()
                 usleep(25_000)
             }
+        } else if wasPortOpen {
+            serialQueue.sync {}
         }
-        if wasRXRunning {
+        if wasPortOpen {
             rxQueue.sync {}
         }
 
@@ -451,7 +460,7 @@ public final class CH9329Controller {
                 usleep(useconds_t(max(5, holdMs) * 1000))
                 try self.port.write(upPkt)
             } catch {
-                self.onWriteError?(error)
+                self.handleWriteFailure(error)
             }
         }
     }
@@ -643,7 +652,7 @@ public final class CH9329Controller {
                 try self.port.write(clearPkt)
                 usleep(30_000)
             } catch {
-                self.onWriteError?(error)
+                self.handleWriteFailure(error)
                 onComplete?(false)
                 return
             }
@@ -676,7 +685,7 @@ public final class CH9329Controller {
             try port.write(clearPkt)
             usleep(15_000)
         } catch {
-            onWriteError?(error)
+            handleWriteFailure(error)
             return (false, 0)
         }
 
@@ -695,7 +704,7 @@ public final class CH9329Controller {
                 typed += 1
             } catch {
                 try? port.write(clearPkt)
-                onWriteError?(error)
+                handleWriteFailure(error)
                 return (false, typed)
             }
         }
@@ -714,7 +723,7 @@ public final class CH9329Controller {
             do {
                 try self.port.write(packet)
             } catch {
-                self.onWriteError?(error)
+                self.handleWriteFailure(error)
             }
         }
     }
@@ -768,7 +777,7 @@ public final class CH9329Controller {
                 do {
                     try self.port.write(packet)
                 } catch {
-                    self.onWriteError?(error)
+                    self.handleWriteFailure(error)
                     onComplete?(false, 0)
                     return
                 }
@@ -780,37 +789,84 @@ public final class CH9329Controller {
         }
     }
 
+    private func triggerHardwareDisconnect(reason: String) {
+        lock.lock()
+        guard connected else {
+            lock.unlock()
+            return
+        }
+        let wasTyping = _isTyping
+        connected = false
+        rxRunning = false
+        _isTyping = false
+        typingCancelFlag = true
+        isScheduled = false
+        lock.unlock()
+
+        if wasTyping {
+            onTypingStateChanged?(false)
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            self?.onDisconnected?(reason)
+        }
+    }
+
+    private func handleWriteFailure(_ error: Error) {
+        if case SerialPortError.writeFailed(let code) = error,
+           SerialPort.isFatalDisconnectErrno(code) {
+            triggerHardwareDisconnect(reason: "USB cable disconnected (errno \(code))")
+        } else {
+            onWriteError?(error)
+        }
+    }
+
     private func startRXLoop() {
         rxQueue.async { [weak self] in
             guard let self = self else { return }
+            var idleTicks = 0
             while true {
                 self.lock.lock()
                 let shouldRun = self.connected && self.rxRunning
                 self.lock.unlock()
                 if !shouldRun { break }
 
-                let chunk = self.port.read(maxBytes: 256, timeoutMs: 100)
-                guard !chunk.isEmpty else { continue }
+                switch self.port.readEvent(maxBytes: 256, timeoutMs: 100) {
+                case .disconnected(let code):
+                    self.triggerHardwareDisconnect(reason: "USB cable unplugged (errno \(code))")
+                    return
 
-                self.lock.lock()
-                let events = self.streamParser.feed(chunk)
-                let completedMsgId = self.streamParser.lastCompletedMsgId
-                self.lock.unlock()
+                case .timeout:
+                    idleTicks += 1
+                    if idleTicks >= 8 {
+                        idleTicks = 0
+                        if !self.port.isDeviceNodePresent() {
+                            self.triggerHardwareDisconnect(reason: "USB cable unplugged")
+                            return
+                        }
+                    }
 
-                for event in events {
-                    switch event {
-                    case .hello(let info):
-                        self.sendHIDHello(ack: true)
-                        self.onHIDHelperDetected?(info)
-                    case .helloAck(let info):
-                        self.onHIDHelperDetected?(info)
-                    case .clipboardText(let text):
-                        self.sendHIDClipboardAck(msgId: completedMsgId)
-                        self.onHIDClipboardReceived?(text)
-                    case .displayTopology(let topo):
-                        self.onHIDDisplayTopologyReceived?(topo)
-                    case .clipboardAck:
-                        break
+                case .data(let chunk):
+                    idleTicks = 0
+                    self.lock.lock()
+                    let events = self.streamParser.feed(chunk)
+                    let completedMsgId = self.streamParser.lastCompletedMsgId
+                    self.lock.unlock()
+
+                    for event in events {
+                        switch event {
+                        case .hello(let info):
+                            self.sendHIDHello(ack: true)
+                            self.onHIDHelperDetected?(info)
+                        case .helloAck(let info):
+                            self.onHIDHelperDetected?(info)
+                        case .clipboardText(let text):
+                            self.sendHIDClipboardAck(msgId: completedMsgId)
+                            self.onHIDClipboardReceived?(text)
+                        case .displayTopology(let topo):
+                            self.onHIDDisplayTopologyReceived?(topo)
+                        case .clipboardAck:
+                            break
+                        }
                     }
                 }
             }
@@ -869,7 +925,7 @@ public final class CH9329Controller {
                 do {
                     try port.write(kbPacket)
                 } catch {
-                    onWriteError?(error)
+                    handleWriteFailure(error)
                 }
             }
             if let msPacket = msPacket {
@@ -877,7 +933,7 @@ public final class CH9329Controller {
                     try port.write(msPacket)
                     lastMouseWriteTime = ProcessInfo.processInfo.systemUptime
                 } catch {
-                    onWriteError?(error)
+                    handleWriteFailure(error)
                 }
             }
 
