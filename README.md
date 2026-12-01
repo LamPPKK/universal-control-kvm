@@ -1,55 +1,118 @@
+<div align="center">
+
 # Universal Control KVM
 
-**Universal Control KVM** is a native macOS Menu Bar application (Swift + AppKit + SwiftUI) that lets you seamlessly share your Mac's keyboard, mouse, and trackpad with a Windows PC over an inexpensive **CH340 + CH9329 USB-to-HID cable** — **no software or drivers required on Windows**, and **no manual toggle shortcut needed**.
+**Apple Universal Control experience between macOS and Windows — powered by a \$5 USB HID cable.**
 
-Move your cursor across the screen edge between your Mac displays and Windows just like Apple Universal Control.
+[![Platform](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
+[![Swift](https://img.shields.io/badge/Swift-5.9-F05138?logo=swift&logoColor=white)](https://swift.org/)
+[![Hardware](https://img.shields.io/badge/Hardware-CH340%20%2B%20CH9329-0EA5E9)](#hardware-requirements--wiring)
+[![Version](https://img.shields.io/badge/Version-1.7.0-22C55E)](https://github.com/LamPPKK/universal-control-kvm)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
+[Features](#features) • [Comparison](#why-universal-control-kvm) • [Hardware](#hardware-requirements--wiring) • [Build & Run](#build-code-signing--launch) • [Permissions](#macos-permissions-setup) • [Clipboard Sync](#usage--clipboard-sync-guide) • [Shortcuts](#keyboard-shortcuts--controls) • [Troubleshooting](#troubleshooting--faq) • [Architecture](docs/ARCHITECTURE.md)
+
+</div>
+
+---
+
+**Universal Control KVM** is a native macOS Menu Bar utility (Swift + AppKit + SwiftUI) that lets your Mac's keyboard, mouse, trackpad, and clipboard flow seamlessly onto a Windows PC over an inexpensive **CH340 + CH9329 USB-to-HID cable**.
+
+To Windows, the cable appears as a genuine **plug-and-play USB composite Keyboard, Mouse, and Custom HID device** — so keyboard & mouse sharing works with **zero Windows software**, **zero kernel drivers**, and **even through Lock Screens, UAC prompts, BIOS, corporate VPNs, and VDI sessions**. Add the optional **1-file user-mode PowerShell helper** on Windows and you also unlock **2-way UTF-8 / Vietnamese clipboard sync** straight over the same USB cable without Wi-Fi or LAN.
+
+---
+
+## Why Universal Control KVM?
+
+| Capability | Universal Control KVM (`CH9329` + Optional Helper) | Software KM (`Synergy` / `Deskflow` / `Input Leap`) | Physical USB KVM Switch Button |
+| :--- | :---: | :---: | :---: |
+| **Works on Windows Lock Screen / UAC / `Ctrl+Alt+Del` / BIOS** | **Yes** (real USB HID hardware) | No (blocked by Session 0 / UAC) | Yes |
+| **Immune to Corporate VPNs & Firewalls** | **Yes** (100% USB hardware path) | Often breaks on VPN / isolated subnets | Yes |
+| **Zero-Barrier Cursor Crossing Between Displays** | **Yes** (multi-monitor edge canvas) | Yes | No (requires hardware button) |
+| **Keyboard & Mouse Without Windows Software** | **Yes** | No (requires daemon on both OSes) | Yes |
+| **1:1 macOS Trackpad Speed & Auto Cursor Hide** | **Yes** | Varies | Hardware-dependent |
+| **2-Way UTF-8 Clipboard Sync Over USB** | **Yes** (with 1-file user-mode helper; 1-way fallback without it) | LAN only | No |
 
 ---
 
 ## Features
 
-- **Zero-Barrier Seamless KM:** Glide the cursor across any configured screen border to switch keyboard & mouse control between macOS and Windows automatically (with fast-flick overshoot carryover).
-- **Multi-Monitor Mac Arrangement Canvas:** Reads all connected macOS displays with their true positions and resolutions, lets you drag and snap the `Windows` display to any edge (even across stepped multi-monitor setups), and highlights active crossing seams.
-- **1:1 macOS Pointer Speed Sync:** Uses macOS's native `kCGMouseEventDeltaX/Y` tracking speed and acceleration directly by default, or lets you switch to custom scaling/acceleration.
-- **Auto-Switch Keyboard Input Source:** Automatically switches macOS to an English/ASCII keyboard layout when entering Windows (preventing local IME/Telex interference) and restores your previous input source upon returning.
-- **Auto-Hide macOS Cursor:** Hides the macOS cursor while controlling Windows and restores both cursor visibility and the active macOS app when returning.
-- **Hardware-Level Emulation (CH9329):** Emulates standard USB HID keyboard (`0x02`) and absolute/relative mouse (`0x04` / `0x05`) with wire-rate serial pacing to eliminate TX buffer lag.
-- **Relative Mouse Mode (Games / 3D):** Optional relative delta mode for 3D apps and games, plus quick Windows shortcuts (`Win+R`, `Win+L`, `Ctrl+Alt+Del`) and emergency hotkey return (`⌃⌥Esc`).
+### Seamless Multi-Display Universal Control
+- **Interactive Display Arrangement Canvas:** Automatically reads all connected macOS displays (`CGDisplayBounds`) with their true coordinates and resolutions. Drag and snap the virtual `Windows` screen to any edge of any Mac display — including stepped multi-monitor stacks (`fullSideCrossing`).
+- **Glowing Crossing Edge Indicator:** Highlights the exact shared border in cyan and renders progressive edge-push feedback when an optional resistance threshold is enabled.
+- **Fast-Flick Overshoot Carryover:** Overshoot velocity across the seam translates directly into initial cursor travel on the target display for natural Continuity-like motion.
+
+### Native macOS Ergonomics
+- **1:1 macOS Pointer Speed Sync:** Passes macOS's native `kCGMouseEventDeltaX/Y` tracking speed and acceleration directly by default, or lets you switch to a custom sensitivity slider (`0.5x–5.0x`) and pointer curve.
+- **Auto-Hide macOS Cursor:** Parks the Mac cursor cleanly at the entry point, conceals it behind a balanced `NSCursor.hide()` + transparent `.screenSaver` shield window, and restores both cursor visibility and the previously focused macOS window on return.
+- **Auto-Switch Keyboard Input Source:** Automatically switches macOS to an English/ASCII input source (`ABC` / `US`) upon entering Windows so local IMEs (such as Vietnamese Telex/VNI) never corrupt HID scancodes, and restores your previous macOS layout when you glide back.
+- **Native Menu Bar Polish:** Custom Universal Control-inspired app icon, `display.2` menu bar indicator reflecting connection & active Windows control state, and automatic CH340 USB cable connection on launch.
+
+### Bidirectional Clipboard Sync (`CH9329 HID`)
+- **2-Way USB HID Bridge (Recommended, Zero LAN / VPN-Safe):** Using CH9329 **Mode 0** (`CMD_SEND_MY_HID_DATA` `0x06` / `CMD_READ_MY_HID_DATA` `0x87`) plus [WindowsHelper/UniversalControlKVM-HIDHelper.ps1](WindowsHelper/UniversalControlKVM-HIDHelper.ps1), UTF-8 text (including Vietnamese diacritics and emoji, up to 12 KB) syncs **Windows ↔ Mac** directly over the USB cable with no admin privileges or network socket.
+- **1-Way Zero-Install Fallback (Mac → Windows):** When no helper is running on Windows (or if the chip is configured in Mode 2):
+  - **Smart Paste (`Ctrl+V` / `⌘V`):** Automatically types fresh Mac ASCII text once when pasted on Windows, then returns subsequent `Ctrl+V` presses (or anything after `Ctrl+C` / `Ctrl+X` on Windows) to native Windows paste.
+  - **Direct Type (`⌃⌥V`):** Types the current Mac ASCII clipboard immediately into the active Windows field.
+  - **Sync Unicode (`Win+R` PowerShell):** Encodes arbitrary UTF-8 text into ASCII-safe Base64 and runs a hidden `Set-Clipboard` command on Windows.
+  - **Instant Cancel:** Press `⌃⌥Esc` or click **Stop** in the popover to abort typing or HID transfers immediately and release all modifier keys.
+
+### Hardware HID Engine
+- **Absolute & Relative/3D Mouse Modes:** Uses 12-bit USB HID absolute positioning (`0...4095`) for seamless edge alignment, or switch to relative delta mode (`0x05`) for 3D viewports and games.
+- **Wire-Rate Coalescing (`CH9329Controller`):** Merges high-frequency 120+ Hz mouse/trackpad deltas and paces UART writes to match `9600` or `115200 bps` wire bandwidth — eliminating TX buffer lag.
+- **Windows Quick Actions:** One-click `Win + R`, `Win + L`, `Ctrl+Alt+Del`, and `Release Keys` in the popover.
 
 ---
 
-## Hardware Wiring
+## Topology Diagram
 
-Plug the **CH340 + CH9329** USB-to-HID cable in the correct direction:
+```mermaid
+flowchart LR
+    MAC["macOS App<br/>CGEventTap + EdgeNavigator"] -->|"UART Serial<br/>9600 / 115200 bps"| CH340["CH340 USB-UART"]
+    CH340 <-->|"TX/RX Pins"| CH9329["CH9329 USB HID Chip"]
+    CH9329 -->|"USB Keyboard & Mouse<br/>(Zero Agent)"| WIN_HID["Windows OS<br/>kbdhid.sys / mouhid.sys"]
+    CH9329 <-->|"USB Custom HID 0xFF00<br/>(Optional 2-Way Clipboard)"| WIN_HELPER["WindowsHelper (.ps1)<br/>User-Mode System Tray"]
+```
 
-| Cable End | Connect To | Role |
+---
+
+## Hardware Requirements & Wiring
+
+Plug your **CH340 + CH9329** USB-to-HID cable in the right direction:
+
+| Cable End | Connect To | Function |
 | :--- | :--- | :--- |
-| **CH340 port** | **Mac** | Serial UART bridge (`/dev/cu.usbserial-*`) receiving commands from Universal Control KVM |
-| **CH9329 port** | **Windows** | Emulates plug-and-play USB HID keyboard & mouse (no Windows software needed) |
+| **CH340 end** | **Mac** | Creates `/dev/cu.usbserial-*` UART serial interface driven by Universal Control KVM |
+| **CH9329 end** | **Windows PC** | Enumerates as standard USB HID Keyboard + Mouse + Custom HID (`VID 0x1A86`, `PID 0xE129`) |
 
-*(Modern macOS versions include built-in CH340 drivers. If no `/dev/cu.usbserial-*` port appears, install the WCH `CH34xVCPDriver`.)*
+- **CH340 Driver on macOS:** Modern macOS versions include built-in AppleUSBCHCOM drivers. If no `/dev/cu.usbserial-*` device appears, install WCH's `CH34xVCPDriver`.
+- **Chip Mode (`Mode 0` vs `Mode 2`):** When connecting, Universal Control KVM queries `CMD_GET_PARA_CFG` (`0x08`) and displays the chip mode in the Clipboard Sync status row:
+  - **Mode 0 (Default):** Keyboard + Mouse + Custom HID (`0xFF00`) — supports both **2-way USB HID clipboard** and keyboard/mouse.
+  - **Mode 2:** Keyboard + Mouse only — automatically uses the **1-way zero-install clipboard fallback**.
+- **Baudrate:** Defaults to `9600 bps` (standard factory CH9329 baud). If your cable is configured for `115200 bps`, click **Auto-Detect** — the app probes both `9600` and `115200 bps` and clipboard/mouse pacing scales automatically.
 
 ---
 
-## Build & Run
+## Build, Code Signing & Launch
 
-Requires macOS 13+ and Xcode Command Line Tools (`swift`).
+Requires **macOS 13+** and **Xcode Command Line Tools** (`swift`).
 
 ```bash
-# Run unit tests
+# 1. Run the 21-test standalone verification suite
 swift run UniversalControlKVMTestRunner
 
-# Build and sign dist/Universal Control KVM.app
+# 2. Build and sign dist/Universal Control KVM.app (bundles WindowsHelper inside Resources)
 chmod +x scripts/build_app.sh
 ./scripts/build_app.sh
 
-# Launch the app
+# 3. Launch the app
 open "dist/Universal Control KVM.app"
 ```
 
-### Persistent Code Signing Identity (Automatic / Optional)
+### Persistent Code Signing Identity (Recommended for TCC Permissions)
 
-`./scripts/build_app.sh` automatically selects an available valid code-signing certificate from your macOS Keychain (preserving Accessibility & Input Monitoring permissions across rebuilds), and falls back to ad-hoc signing (`-`) if none is installed. You can also specify a certificate explicitly:
+`./scripts/build_app.sh` automatically selects the first valid code-signing certificate in your macOS Keychain (falling back to ad-hoc `-` only if none is found). Using a persistent local certificate preserves your **Accessibility** and **Input Monitoring** grants across rebuilds so you do not have to re-approve permissions every time you compile.
+
+To specify a certificate explicitly:
 
 ```bash
 SIGN_IDENTITY="Your Signing Certificate Name" ./scripts/build_app.sh
@@ -59,38 +122,96 @@ SIGN_IDENTITY="Your Signing Certificate Name" ./scripts/build_app.sh
 
 ## macOS Permissions Setup
 
-Global keyboard and mouse interception (`CGEventTap`) requires explicit macOS privacy permissions:
+Global keyboard and mouse interception (`CGEventTap`) requires macOS privacy approval:
 
-1. Open **Universal Control KVM** from the Menu Bar and click **Accessibility** (and **Input** if needed) or open **System Settings → Privacy & Security → Accessibility** / **Device Control and Data Access**.
-2. Enable **Universal Control KVM.app** in both **Accessibility** and **Input Monitoring** (if listed).
-3. Click **Relaunch** inside the popover if `Tap: OFF` still appears after toggling permission.
-4. Once the bottom status line shows `Tap: ON` and `Cursor: (x, y)` updates as you move your mouse, seamless edge crossing is live.
+1. Launch **Universal Control KVM** from the Menu Bar and click **Accessibility** (and **Input** if shown) in the warning banner, or open **System Settings → Privacy & Security → Accessibility** / **Input Monitoring**.
+2. Enable **Universal Control KVM.app**.
+3. If the bottom telemetry line still reads `Tap: OFF` after granting access, click **Relaunch** directly inside the popover banner.
+4. Once `Tap: ON` appears and `Cursor: (x, y)` updates as you move your pointer, edge crossing is ready.
 
 ---
 
-## Usage
+## Usage & Clipboard Sync Guide
 
-1. Plug in the CH340 + CH9329 cable (CH340 → Mac, CH9329 → Windows). **Auto-connect** opens the serial port automatically on launch (or click **Auto-Detect**).
-2. In **Display Arrangement & Universal Control**, drag the blue **Windows** screen next to any Mac display edge. The glowing cyan border marks where the cursor will cross.
-3. Simply move your cursor across the cyan edge to control Windows, and glide back across the facing edge to return to macOS.
-4. **Shortcuts:**
-   - `⌃⌥W` (configurable to `⌃⌥Space` or `⌃⌥Tab`): Manual toggle between Mac and Windows.
-   - `⌃⌥V`: Type the current Mac ASCII clipboard directly into the focused Windows field.
-   - `⌃⌥Esc`: Emergency return to macOS (always cancels active typing, releases all held keys, unhides the Mac cursor, and restores input source).
-5. **Clipboard Sync (`CH9329 HID`):**
-   - **2-Way Hardware HID Bridge (Recommended, no LAN/Wi-Fi required, VPN-safe):**
-     - Click **Windows Helper (.ps1)** in the menu bar popover to reveal [WindowsHelper/UniversalControlKVM-HIDHelper.ps1](WindowsHelper/UniversalControlKVM-HIDHelper.ps1) and [WindowsHelper/Start-HIDHelper.bat](WindowsHelper/Start-HIDHelper.bat).
-     - Copy both files to your Windows PC and double-click `Start-HIDHelper.bat` (pure user-mode PowerShell, no admin rights or `.sys` driver needed). Requires CH9329 in **Mode 0** (Keyboard + Mouse + Custom HID).
-     - Copying text (ASCII, Vietnamese UTF-8, emoji) on Windows pushes it straight to macOS over the USB HID cable; crossing from Mac to Windows automatically pushes fresh Mac text to Windows so standard `Ctrl+V` / `⌘V` works seamlessly both ways.
-   - **1-Way Zero-Install Fallback (Mac → Windows):** When the Windows HID Helper is not running:
-     - **Smart Paste:** Copy ASCII text on Mac, move onto Windows, and press `Ctrl+V` (or `⌘V` with **Swap Command ↔ Ctrl**). Universal Control KVM types the fresh Mac clipboard once, then returns `Ctrl+V` to Windows native paste.
-     - **Unicode / Vietnamese Sync:** Click **Sync Unicode** in the menu bar popover to push UTF-8 text into the Windows clipboard via a Base64-encoded PowerShell `Set-Clipboard` command (`Win+R`).
+### Basic Control
+1. Plug the cable in (**CH340 → Mac**, **CH9329 → Windows**). With **Auto-connect cable on launch** enabled, the port connects automatically (or click **Auto-Detect**).
+2. In **Display Arrangement & Universal Control**, drag the blue **Windows** display against whichever Mac screen edge matches your physical desk layout. A **cyan border** highlights active crossing seams.
+3. Move your cursor across the cyan edge to control Windows seamlessly, and glide back across the facing edge to return to macOS.
+
+### Option A: 2-Way Clipboard over USB Cable (Recommended)
+No LAN, Wi-Fi, admin privileges, or `.sys` kernel driver required:
+1. Open the Menu Bar popover and click **Windows Helper (.ps1)** to reveal the helper folder in Finder (also available in [WindowsHelper/](WindowsHelper/)).
+2. Copy `UniversalControlKVM-HIDHelper.ps1` and `Start-HIDHelper.bat` onto your Windows PC.
+3. Double-click **`Start-HIDHelper.bat`** on Windows (see [WindowsHelper/README.md](WindowsHelper/README.md) for auto-start on login).
+4. Once the status indicator turns green (**`● 2-Way CH9329 HID Bridge Active`**):
+   - **Windows → Mac:** Copy any text on Windows — it immediately updates the macOS clipboard over USB.
+   - **Mac → Windows:** Copy text on Mac and glide your cursor onto Windows (or click **Send via HID**) — it is pushed directly into Windows's real clipboard so `Ctrl+V` / `⌘V` works natively with full Unicode/Vietnamese support.
+
+### Option B: 1-Way Zero-Install Fallback (No Software on Windows)
+When the Windows helper is not running:
+- **Smart Paste (`Ctrl+V` / `⌘V`):** Copy ASCII text on Mac, move onto Windows, and press `Ctrl+V` (or `⌘V` with **Swap Command (⌘) ↔ Ctrl**). Universal Control KVM types the fresh Mac clipboard once, then passes later `Ctrl+V` presses directly to Windows.
+- **Direct Type (`⌃⌥V` / `Type (⌃⌥V)` button):** Types the current Mac ASCII clipboard immediately at the Windows cursor.
+- **Sync Unicode button:** Click **Sync Unicode** in the popover to push UTF-8 / Vietnamese text into Windows via a hidden `Win+R` PowerShell `Set-Clipboard` command.
+
+---
+
+## Keyboard Shortcuts & Controls
+
+| Shortcut / Control | Action |
+| :--- | :--- |
+| **Cursor across cyan edge** | Seamless switch between macOS and Windows (`Universal` mode) |
+| **`⌃⌥W`** *(or `⌃⌥Space` / `⌃⌥Tab`)* | Manual toggle between macOS and Windows control |
+| **`⌃⌥V`** | Direct-type current Mac ASCII clipboard into focused Windows field |
+| **`⌃⌥Esc`** | **Emergency return:** aborts typing/HID transfers, releases all keys, unhides Mac cursor, restores input source |
+| **Popover Quick Actions** | Send `Win + R`, `Win + L`, `Ctrl+Alt+Del`, or `Release Keys` |
+
+---
+
+## Troubleshooting & FAQ
+
+<details>
+<summary><strong>Status bar shows <code>Tap: OFF</code> even though Accessibility is enabled in System Settings</strong></summary>
+
+1. If you previously ran an ad-hoc build or replaced the `.app`, remove the stale entry (`-` button) in **System Settings → Privacy & Security → Accessibility** and re-add `dist/Universal Control KVM.app`, then click **Relaunch**.
+2. Make sure `./scripts/build_app.sh` signed with a real Keychain certificate (`designated => ... certificate root`) rather than ad-hoc `-`.
+
+</details>
+
+<details>
+<summary><strong>Windows HID Helper says <code>Waiting for CH9329 Custom HID (Mode 0)</code></strong></summary>
+
+1. Check the **Clipboard Sync** status inside the macOS popover: if it reads **`Mode 2 (KB+Mouse) — Custom HID disabled`**, your CH9329 cable was flashed in Mode 2 instead of Mode 0. Reconfigure the chip to **Mode 0** using WCH's CH9329 configuration tool (or continue using the built-in **1-Way Zero-Install Fallback**).
+2. Confirm the **CH9329 end** of the cable is plugged directly into the Windows PC (not reversed).
+
+</details>
+
+<details>
+<summary><strong>Mouse cursor jumps or misses Windows screen corners in Universal mode</strong></summary>
+
+Set the **Windows resolution** dropdown in **Display Arrangement & Universal Control** to match your actual Windows desktop resolution (or disable Windows display scaling mismatches / use `Relative (Games / 3D)` mode for FPS camera lock apps).
+
+</details>
+
+<details>
+<summary><strong>Typing on Windows produces garbled accented letters when macOS uses Vietnamese Telex/VNI</strong></summary>
+
+Enable **Switch keyboard to English on Windows** inside **Input & Controls** (enabled by default). Universal Control KVM automatically saves your `TISInputSource` on entry, switches to `ABC`/`US` while on Windows, and restores Vietnamese Telex/VNI when returning to macOS.
+
+</details>
+
+<details>
+<summary><strong>No <code>/dev/cu.usbserial-*</code> port appears on macOS</strong></summary>
+
+Verify the **CH340 end** is connected to your Mac (not Windows). Try another USB port/adapter, and if macOS still does not enumerate the USB-UART bridge, install WCH's official `CH34xVCPDriver` for macOS and click **Auto-Detect**.
+
+</details>
 
 ---
 
 ## Documentation
 
-- [Architecture & CH9329 Protocol Guide](docs/ARCHITECTURE.md)
+- [Architecture & Protocol Guide](docs/ARCHITECTURE.md) — Threading model, full CH9329 binary protocol, wire-rate coalescing, `UC-HID` clipboard framing, and display crossing math.
+- [Windows HID Helper Guide](WindowsHelper/README.md) — Setup, CLI flags, auto-start on login, and user-mode HID details.
 
 ---
 
