@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/assets/app-icon.png" width="112" height="112" alt="Universal Control KVM Icon" />
+
 # Universal Control KVM
 
 **Apple Universal Control experience between macOS and Windows — powered by a \$5 USB HID cable.**
