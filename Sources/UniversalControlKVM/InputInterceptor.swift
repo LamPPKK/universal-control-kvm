@@ -40,7 +40,8 @@ public final class InputInterceptor {
     public var syncMacMouseSpeed: Bool = true
     public var mouseSpeed: Double = 1.5
     public var pointerAcceleration: Bool = true
-    public var scrollInvert: Bool = false
+    public var trackpadScrollInvert: Bool = false
+    public var mouseScrollInvert: Bool = false
 
     // Universal Control multi-display layout settings
     public var universalControlEnabled: Bool = true
@@ -522,12 +523,24 @@ public final class InputInterceptor {
                     scrollAccumulator += threshold
                 }
                 if notches != 0 {
-                    controller.mouseScroll(delta: scrollInvert ? -notches : notches)
+                    let mapped = ScrollDirectionHelper.apply(
+                        delta: notches,
+                        isTrackpad: true,
+                        trackpadInvert: trackpadScrollInvert,
+                        mouseInvert: mouseScrollInvert
+                    )
+                    controller.mouseScroll(delta: mapped)
                 }
             } else {
                 let delta = Int(event.getIntegerValueField(.scrollWheelEventDeltaAxis1))
                 if delta != 0 {
-                    controller.mouseScroll(delta: scrollInvert ? -delta : delta)
+                    let mapped = ScrollDirectionHelper.apply(
+                        delta: delta,
+                        isTrackpad: false,
+                        trackpadInvert: trackpadScrollInvert,
+                        mouseInvert: mouseScrollInvert
+                    )
+                    controller.mouseScroll(delta: mapped)
                 }
             }
 

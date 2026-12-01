@@ -477,8 +477,85 @@ runTest("testUCHIDHelloAndBadChecksumRejection") {
     expect(events == [.helloAck(info: "win-1920x1080")], "Stream parser should emit helloAck with payload")
 }
 
+runTest("testSeparateTrackpadAndMouseScrollDirection") {
+    // 1. Both false -> unchanged
+    expect(ScrollDirectionHelper.apply(delta: 3, isTrackpad: true, trackpadInvert: false, mouseInvert: false) == 3, "Trackpad unchanged when invert off")
+    expect(ScrollDirectionHelper.apply(delta: 3, isTrackpad: false, trackpadInvert: false, mouseInvert: false) == 3, "Mouse unchanged when invert off")
+
+    // 2. Trackpad inverted only -> trackpad flips, mouse stays unchanged
+    expect(ScrollDirectionHelper.apply(delta: 4, isTrackpad: true, trackpadInvert: true, mouseInvert: false) == -4, "Trackpad inverted when trackpadInvert is true")
+    expect(ScrollDirectionHelper.apply(delta: 4, isTrackpad: false, trackpadInvert: true, mouseInvert: false) == 4, "Mouse remains uninverted when mouseInvert is false")
+
+    // 3. Mouse inverted only -> mouse flips, trackpad stays unchanged
+    expect(ScrollDirectionHelper.apply(delta: -2, isTrackpad: true, trackpadInvert: false, mouseInvert: true) == -2, "Trackpad unchanged when trackpadInvert is false")
+    expect(ScrollDirectionHelper.apply(delta: -2, isTrackpad: false, trackpadInvert: false, mouseInvert: true) == 2, "Mouse inverted when mouseInvert is true")
+
+    // 4. Both inverted -> both flip
+    expect(ScrollDirectionHelper.apply(delta: 5, isTrackpad: true, trackpadInvert: true, mouseInvert: true) == -5, "Trackpad inverted when both true")
+    expect(ScrollDirectionHelper.apply(delta: 5, isTrackpad: false, trackpadInvert: true, mouseInvert: true) == -5, "Mouse inverted when both true")
+}
+
+runTest("testMachineProfilePersistenceAndRoundTrip") {
+    let workPC = MachineProfile(
+        id: "work-pc",
+        name: "Office Desktop",
+        selectedPort: "/dev/cu.usbserial-110",
+        baudrate: 115200,
+        swapCmdCtrl: true,
+        mouseSpeed: 1.8,
+        syncMacMouseSpeed: true,
+        autoSwitchEnglishOnWindows: true,
+        hideMacCursorOnWindows: true,
+        pointerAcceleration: true,
+        trackpadScrollInvert: true,
+        mouseScrollInvert: false,
+        hotkeyPresetRaw: "ctrlOptW",
+        universalControlEnabled: true,
+        windowsResolutionRaw: "2560x1440",
+        windowsOriginX: -2560.0,
+        windowsOriginY: 0.0,
+        mouseModeRaw: "universalAbsolute",
+        edgePushThreshold: 0.0,
+        showModeHUD: false,
+        fullSideCrossing: true,
+        smartClipboardPaste: true
+    )
+    let gamingPC = MachineProfile(
+        id: "gaming-pc",
+        name: "Gaming Rig",
+        selectedPort: "/dev/cu.usbserial-220",
+        baudrate: 9600,
+        swapCmdCtrl: false,
+        mouseSpeed: 2.5,
+        syncMacMouseSpeed: false,
+        autoSwitchEnglishOnWindows: true,
+        hideMacCursorOnWindows: true,
+        pointerAcceleration: false,
+        trackpadScrollInvert: false,
+        mouseScrollInvert: true,
+        hotkeyPresetRaw: "ctrlOptSpace",
+        universalControlEnabled: true,
+        windowsResolutionRaw: "3840x2160",
+        windowsOriginX: 1680.0,
+        windowsOriginY: -400.0,
+        mouseModeRaw: "relativeDelta",
+        edgePushThreshold: 24.0,
+        showModeHUD: true,
+        fullSideCrossing: false,
+        smartClipboardPaste: false
+    )
+
+    guard let encoded = MachineProfileCodec.encode([workPC, gamingPC]),
+          let decoded = MachineProfileCodec.decode(encoded) else {
+        expect(false, "MachineProfileCodec should encode and decode profiles cleanly")
+        return
+    }
+    expect(decoded.count == 2, "Decoded profile count should equal 2")
+    expect(decoded[0] == workPC && decoded[1] == gamingPC, "Decoded profiles must preserve all per-machine settings")
+}
+
 if failureCount > 0 {
     fputs("Total failures: \(failureCount)\n", stderr)
     exit(1)
 }
-print("All 21 tests passed.")
+print("All 23 tests passed.")

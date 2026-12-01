@@ -1,6 +1,6 @@
 # Architecture & Protocol Guide
 
-This document describes the internal architecture, threading model, serial hardware protocol, `UC-HID` clipboard framing, and multi-display geometry of **Universal Control KVM v1.7.0**.
+This document describes the internal architecture, threading model, serial hardware protocol, `UC-HID` clipboard framing, and multi-display geometry of **Universal Control KVM v1.8.0**.
 
 ---
 
@@ -59,6 +59,7 @@ flowchart TD
 | | [`CH9329Protocol.swift`](../Sources/UniversalControlKVMCore/CH9329Protocol.swift) | Binary frame encoder/decoder (`0x01..0x08`, `0x81`, `0x87`, `0x88`), wire-rate coalescing `drainLoop`, async `rxQueue`, ASCII typing & PowerShell Base64 runner |
 | | [`HIDClipboardProtocol.swift`](../Sources/UniversalControlKVMCore/HIDClipboardProtocol.swift) | `UCHIDFrame` 8-byte framing (`0x55 0x43`), UTF-8 boundary-safe 56-byte fragmentation, `HIDSerialStreamParser` multi-chunk reassembly |
 | | [`KeyMap.swift`](../Sources/UniversalControlKVMCore/KeyMap.swift) | macOS virtual keycode → USB HID scancode table, ASCII US QWERTY character → `HIDKeystroke`, `isPureASCII`, Base64 `Set-Clipboard` generator |
+| | [`MachineProfile.swift`](../Sources/UniversalControlKVMCore/MachineProfile.swift) | `ScrollDirectionHelper` (trackpad vs external mouse wheel) and `MachineProfile` JSON codec for per-machine settings persistence |
 | | [`EdgeNavigator.swift`](../Sources/UniversalControlKVMCore/EdgeNavigator.swift) | `ScreenRect`, display seam snapping, `findEntryCrossing`, `advanceWindowsCursorInLayout`, custom pointer curve vs 1:1 macOS delta sync |
 | **`UniversalControlKVM`** | [`main.swift`](../Sources/UniversalControlKVM/main.swift) | `NSStatusItem` (`display.2`) Menu Bar delegate and `NSPopover` lifecycle |
 | | [`AppState.swift`](../Sources/UniversalControlKVM/AppState.swift) | `@MainActor` state store, `UserDefaults` persistence, permission/auto-connect timers, HID bridge callbacks, Smart Paste fallback orchestration |
@@ -187,11 +188,12 @@ All coordinates operate in CoreGraphics top-left Y-down space (`CGDisplayBounds`
 
 ## Unit Test Coverage (`UniversalControlKVMTestRunner`)
 
-Run all 21 standalone tests via `swift run UniversalControlKVMTestRunner`:
+Run all 23 standalone tests via `swift run UniversalControlKVMTestRunner`:
 
 | Group | Tests Included |
 | :--- | :--- |
 | **CH9329 Protocol & Config** | `testKeyboardPacketChecksumAndPadding`, `testKeyboardPacketTruncatesMoreThanSixKeys`, `testRelativeMousePacketNegativeDeltaClamping`, `testAbsoluteMousePacketScalingAndDirectClamping`, `testParseGetInfoResponseValidAndInvalid`, `testCustomHIDPacketEncoding`, `testParseParaCfgResponse` |
 | **`UC-HID` Clipboard Framing** | `testUCHIDClipboardFragmentationAndReassembly`, `testUCHIDHelloAndBadChecksumRejection` |
 | **Keymap & PowerShell Sync** | `testKeyMapBasics`, `testASCIIKeystrokeMapping`, `testIsPureASCII`, `testBuildWindowsSetClipboardCommandBase64` |
+| **Scroll & Machine Profiles** | `testSeparateTrackpadAndMouseScrollDirection`, `testMachineProfilePersistenceAndRoundTrip` |
 | **Display Geometry & Acceleration** | `testStackedTwoMacDisplaysWithWindowsBesideTopDisplay`, `testWindowsSpanningTwoStackedMacDisplaysAndSharedSeams`, `testPointerAccelerationCurve`, `testFastFlickCrossingAndOvershootCarryover`, `testInstantTouchWithClampedZeroDelta`, `testSteppedTwoMonitorsBothCrossAndReturn`, `testFullSideCrossingAcrossBothStackedMacMonitors`, `testSyncWithMacOSPointerSpeed` |

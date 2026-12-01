@@ -15,27 +15,36 @@ public final class ArrangementDragModel: ObservableObject {
 public final class AppState: ObservableObject {
     @Published public var availablePorts: [String] = []
     @Published public var selectedPort: String {
-        didSet { UserDefaults.standard.set(selectedPort, forKey: Keys.selectedPort) }
+        didSet {
+            UserDefaults.standard.set(selectedPort, forKey: Keys.selectedPort)
+            persistActiveProfile()
+        }
     }
     @Published public var baudrate: Int {
-        didSet { UserDefaults.standard.set(baudrate, forKey: Keys.baudrate) }
+        didSet {
+            UserDefaults.standard.set(baudrate, forKey: Keys.baudrate)
+            persistActiveProfile()
+        }
     }
     @Published public var swapCmdCtrl: Bool {
         didSet {
             UserDefaults.standard.set(swapCmdCtrl, forKey: Keys.swapCmdCtrl)
             interceptor.swapCmdCtrl = swapCmdCtrl
+            persistActiveProfile()
         }
     }
     @Published public var mouseSpeed: Double {
         didSet {
             UserDefaults.standard.set(mouseSpeed, forKey: Keys.mouseSpeed)
             interceptor.mouseSpeed = mouseSpeed
+            persistActiveProfile()
         }
     }
     @Published public var syncMacMouseSpeed: Bool {
         didSet {
             UserDefaults.standard.set(syncMacMouseSpeed, forKey: Keys.syncMacMouseSpeed)
             interceptor.syncMacMouseSpeed = syncMacMouseSpeed
+            persistActiveProfile()
         }
     }
     @Published public var autoSwitchEnglishOnWindows: Bool {
@@ -44,6 +53,7 @@ public final class AppState: ObservableObject {
             if !autoSwitchEnglishOnWindows {
                 inputSourceManager.restorePreviousSource()
             }
+            persistActiveProfile()
         }
     }
     @Published public var hideMacCursorOnWindows: Bool {
@@ -52,24 +62,35 @@ public final class AppState: ObservableObject {
             if !hideMacCursorOnWindows {
                 cursorHider.showCursor()
             }
+            persistActiveProfile()
         }
     }
     @Published public var pointerAcceleration: Bool {
         didSet {
             UserDefaults.standard.set(pointerAcceleration, forKey: Keys.pointerAcceleration)
             interceptor.pointerAcceleration = pointerAcceleration
+            persistActiveProfile()
         }
     }
-    @Published public var scrollInvert: Bool {
+    @Published public var trackpadScrollInvert: Bool {
         didSet {
-            UserDefaults.standard.set(scrollInvert, forKey: Keys.scrollInvert)
-            interceptor.scrollInvert = scrollInvert
+            UserDefaults.standard.set(trackpadScrollInvert, forKey: Keys.trackpadScrollInvert)
+            interceptor.trackpadScrollInvert = trackpadScrollInvert
+            persistActiveProfile()
+        }
+    }
+    @Published public var mouseScrollInvert: Bool {
+        didSet {
+            UserDefaults.standard.set(mouseScrollInvert, forKey: Keys.mouseScrollInvert)
+            interceptor.mouseScrollInvert = mouseScrollInvert
+            persistActiveProfile()
         }
     }
     @Published public var hotkeyPreset: HotkeyPreset {
         didSet {
             UserDefaults.standard.set(hotkeyPreset.rawValue, forKey: Keys.hotkeyPreset)
             interceptor.hotkeyPreset = hotkeyPreset
+            persistActiveProfile()
         }
     }
 
@@ -78,19 +99,22 @@ public final class AppState: ObservableObject {
         didSet {
             UserDefaults.standard.set(universalControlEnabled, forKey: Keys.universalControlEnabled)
             interceptor.universalControlEnabled = universalControlEnabled
+            persistActiveProfile()
         }
     }
     @Published public var windowsResolution: WindowsResolutionPreset {
         didSet {
             UserDefaults.standard.set(windowsResolution.rawValue, forKey: Keys.windowsResolution)
-            let snapped = EdgeNavigator.snapWindowsRect(
-                proposedX: windowsRect.minX,
-                proposedY: windowsRect.minY,
-                winWidth: windowsResolution.width,
-                winHeight: windowsResolution.height,
-                macDisplays: macDisplays
-            )
-            updateWindowsRect(snapped)
+            if !isApplyingProfile {
+                let snapped = EdgeNavigator.snapWindowsRect(
+                    proposedX: windowsRect.minX,
+                    proposedY: windowsRect.minY,
+                    winWidth: windowsResolution.width,
+                    winHeight: windowsResolution.height,
+                    macDisplays: macDisplays
+                )
+                updateWindowsRect(snapped)
+            }
         }
     }
     @Published public private(set) var macDisplays: [ScreenRect] = []
@@ -99,12 +123,14 @@ public final class AppState: ObservableObject {
         didSet {
             UserDefaults.standard.set(mouseMode.rawValue, forKey: Keys.mouseMode)
             interceptor.mouseMode = mouseMode
+            persistActiveProfile()
         }
     }
     @Published public var edgePushThreshold: Double {
         didSet {
             UserDefaults.standard.set(edgePushThreshold, forKey: Keys.edgePushThreshold)
             interceptor.edgePushThreshold = edgePushThreshold
+            persistActiveProfile()
         }
     }
     @Published public var autoConnect: Bool {
@@ -117,20 +143,38 @@ public final class AppState: ObservableObject {
         }
     }
     @Published public var showModeHUD: Bool {
-        didSet { UserDefaults.standard.set(showModeHUD, forKey: Keys.showModeHUD) }
+        didSet {
+            UserDefaults.standard.set(showModeHUD, forKey: Keys.showModeHUD)
+            persistActiveProfile()
+        }
     }
     @Published public var fullSideCrossing: Bool {
         didSet {
             UserDefaults.standard.set(fullSideCrossing, forKey: Keys.fullSideCrossing)
             interceptor.fullSideCrossing = fullSideCrossing
+            persistActiveProfile()
         }
     }
     @Published public var smartClipboardPaste: Bool {
         didSet {
             UserDefaults.standard.set(smartClipboardPaste, forKey: Keys.smartClipboardPaste)
             interceptor.smartClipboardPasteEnabled = smartClipboardPaste
+            persistActiveProfile()
         }
     }
+
+    // Per-machine profiles
+    @Published public private(set) var profiles: [MachineProfile] = []
+    @Published public var activeProfileID: String = "" {
+        didSet {
+            if !isApplyingProfile {
+                selectProfile(id: activeProfileID)
+            }
+        }
+    }
+    @Published public var isEditingProfileName: Bool = false
+    @Published public var draftProfileName: String = ""
+    private var isApplyingProfile: Bool = false
 
     @Published public private(set) var isConnected: Bool = false
     @Published public private(set) var isControllingWindows: Bool = false
@@ -176,6 +220,10 @@ public final class AppState: ObservableObject {
         static let hideMacCursorOnWindows = "UniversalControlKVM.hideMacCursorOnWindows"
         static let pointerAcceleration = "UniversalControlKVM.pointerAcceleration"
         static let scrollInvert = "UniversalControlKVM.scrollInvert"
+        static let trackpadScrollInvert = "UniversalControlKVM.trackpadScrollInvert"
+        static let mouseScrollInvert = "UniversalControlKVM.mouseScrollInvert"
+        static let machineProfiles = "UniversalControlKVM.machineProfiles"
+        static let activeProfileID = "UniversalControlKVM.activeProfileID"
         static let hotkeyPreset = "UniversalControlKVM.hotkeyPreset"
         static let universalControlEnabled = "UniversalControlKVM.universalControlEnabled"
         static let windowsResolution = "UniversalControlKVM.windowsResolution"
@@ -198,6 +246,9 @@ public final class AppState: ObservableObject {
         let savedSwitchEnglish = defaults.object(forKey: Keys.autoSwitchEnglishOnWindows) as? Bool ?? true
         let savedHideCursor = defaults.object(forKey: Keys.hideMacCursorOnWindows) as? Bool ?? true
         let savedAccel = defaults.object(forKey: Keys.pointerAcceleration) as? Bool ?? true
+        let legacyScrollInvert = defaults.bool(forKey: Keys.scrollInvert)
+        let savedTrackpadScroll = defaults.object(forKey: Keys.trackpadScrollInvert) as? Bool ?? legacyScrollInvert
+        let savedMouseScroll = defaults.object(forKey: Keys.mouseScrollInvert) as? Bool ?? legacyScrollInvert
         let savedHotkey = HotkeyPreset(rawValue: defaults.string(forKey: Keys.hotkeyPreset) ?? "") ?? .ctrlOptW
         let savedUniversal = defaults.object(forKey: Keys.universalControlEnabled) as? Bool ?? true
         let savedRes = WindowsResolutionPreset(rawValue: defaults.string(forKey: Keys.windowsResolution) ?? "") ?? .hd1080
@@ -207,62 +258,108 @@ public final class AppState: ObservableObject {
         let savedShowHUD = defaults.object(forKey: Keys.showModeHUD) as? Bool ?? false
         let savedFullSide = defaults.object(forKey: Keys.fullSideCrossing) as? Bool ?? true
         let savedSmartClipboard = defaults.object(forKey: Keys.smartClipboardPaste) as? Bool ?? true
+        let savedSwapCmdCtrl = defaults.bool(forKey: Keys.swapCmdCtrl)
+        let savedOriginX = defaults.object(forKey: Keys.windowsOriginX) as? Double
+        let savedOriginY = defaults.object(forKey: Keys.windowsOriginY) as? Double
+
+        var loadedProfiles: [MachineProfile]
+        if let rawData = defaults.data(forKey: Keys.machineProfiles),
+           let decoded = MachineProfileCodec.decode(rawData),
+           !decoded.isEmpty {
+            loadedProfiles = decoded
+        } else {
+            loadedProfiles = [
+                MachineProfile(
+                    name: "Default Windows PC",
+                    selectedPort: savedPort,
+                    baudrate: savedBaud > 0 ? savedBaud : 9600,
+                    swapCmdCtrl: savedSwapCmdCtrl,
+                    mouseSpeed: savedSpeed,
+                    syncMacMouseSpeed: savedSyncMacSpeed,
+                    autoSwitchEnglishOnWindows: savedSwitchEnglish,
+                    hideMacCursorOnWindows: savedHideCursor,
+                    pointerAcceleration: savedAccel,
+                    trackpadScrollInvert: savedTrackpadScroll,
+                    mouseScrollInvert: savedMouseScroll,
+                    hotkeyPresetRaw: savedHotkey.rawValue,
+                    universalControlEnabled: savedUniversal,
+                    windowsResolutionRaw: savedRes.rawValue,
+                    windowsOriginX: savedOriginX,
+                    windowsOriginY: savedOriginY,
+                    mouseModeRaw: savedMouseMode.rawValue,
+                    edgePushThreshold: savedPushThreshold,
+                    showModeHUD: savedShowHUD,
+                    fullSideCrossing: savedFullSide,
+                    smartClipboardPaste: savedSmartClipboard
+                )
+            ]
+        }
+
+        let desiredProfileID = defaults.string(forKey: Keys.activeProfileID) ?? ""
+        let activeProfile = loadedProfiles.first(where: { $0.id == desiredProfileID }) ?? loadedProfiles[0]
+        let activeRes = WindowsResolutionPreset(rawValue: activeProfile.windowsResolutionRaw) ?? .hd1080
+        let activeHotkey = HotkeyPreset(rawValue: activeProfile.hotkeyPresetRaw) ?? .ctrlOptW
+        let activeMouseMode = MouseTrackingMode(rawValue: activeProfile.mouseModeRaw) ?? .universalAbsolute
 
         let initialDisplays = Self.fetchMacDisplays()
         let initialWinRect: ScreenRect
-        if let savedX = defaults.object(forKey: Keys.windowsOriginX) as? Double,
-           let savedY = defaults.object(forKey: Keys.windowsOriginY) as? Double {
+        if let savedX = activeProfile.windowsOriginX,
+           let savedY = activeProfile.windowsOriginY {
             initialWinRect = EdgeNavigator.snapWindowsRect(
                 proposedX: savedX,
                 proposedY: savedY,
-                winWidth: savedRes.width,
-                winHeight: savedRes.height,
+                winWidth: activeRes.width,
+                winHeight: activeRes.height,
                 macDisplays: initialDisplays
             )
         } else {
             initialWinRect = EdgeNavigator.presetWindowsRect(
                 edge: .right,
-                winWidth: savedRes.width,
-                winHeight: savedRes.height,
+                winWidth: activeRes.width,
+                winHeight: activeRes.height,
                 macDisplays: initialDisplays
             )
         }
 
-        self.selectedPort = savedPort
-        self.baudrate = savedBaud > 0 ? savedBaud : 9600
-        self.swapCmdCtrl = defaults.bool(forKey: Keys.swapCmdCtrl)
-        self.mouseSpeed = savedSpeed
-        self.syncMacMouseSpeed = savedSyncMacSpeed
-        self.autoSwitchEnglishOnWindows = savedSwitchEnglish
-        self.hideMacCursorOnWindows = savedHideCursor
-        self.pointerAcceleration = savedAccel
-        self.scrollInvert = defaults.bool(forKey: Keys.scrollInvert)
-        self.hotkeyPreset = savedHotkey
-        self.universalControlEnabled = savedUniversal
-        self.windowsResolution = savedRes
+        self.selectedPort = activeProfile.selectedPort
+        self.baudrate = activeProfile.baudrate > 0 ? activeProfile.baudrate : 9600
+        self.swapCmdCtrl = activeProfile.swapCmdCtrl
+        self.mouseSpeed = activeProfile.mouseSpeed
+        self.syncMacMouseSpeed = activeProfile.syncMacMouseSpeed
+        self.autoSwitchEnglishOnWindows = activeProfile.autoSwitchEnglishOnWindows
+        self.hideMacCursorOnWindows = activeProfile.hideMacCursorOnWindows
+        self.pointerAcceleration = activeProfile.pointerAcceleration
+        self.trackpadScrollInvert = activeProfile.trackpadScrollInvert
+        self.mouseScrollInvert = activeProfile.mouseScrollInvert
+        self.hotkeyPreset = activeHotkey
+        self.universalControlEnabled = activeProfile.universalControlEnabled
+        self.windowsResolution = activeRes
         self.macDisplays = initialDisplays
         self.windowsRect = initialWinRect
-        self.mouseMode = savedMouseMode
-        self.edgePushThreshold = savedPushThreshold
+        self.mouseMode = activeMouseMode
+        self.edgePushThreshold = activeProfile.edgePushThreshold
         self.autoConnect = savedAutoConnect
-        self.showModeHUD = savedShowHUD
-        self.fullSideCrossing = savedFullSide
-        self.smartClipboardPaste = savedSmartClipboard
+        self.showModeHUD = activeProfile.showModeHUD
+        self.fullSideCrossing = activeProfile.fullSideCrossing
+        self.smartClipboardPaste = activeProfile.smartClipboardPaste
+        self.profiles = loadedProfiles
+        self.activeProfileID = activeProfile.id
 
         self.interceptor = InputInterceptor(controller: controller)
-        self.interceptor.hotkeyPreset = savedHotkey
+        self.interceptor.hotkeyPreset = activeHotkey
         self.interceptor.swapCmdCtrl = self.swapCmdCtrl
-        self.interceptor.mouseSpeed = savedSpeed
-        self.interceptor.syncMacMouseSpeed = savedSyncMacSpeed
-        self.interceptor.pointerAcceleration = savedAccel
-        self.interceptor.scrollInvert = self.scrollInvert
-        self.interceptor.universalControlEnabled = savedUniversal
-        self.interceptor.fullSideCrossing = savedFullSide
-        self.interceptor.smartClipboardPasteEnabled = savedSmartClipboard
+        self.interceptor.mouseSpeed = self.mouseSpeed
+        self.interceptor.syncMacMouseSpeed = self.syncMacMouseSpeed
+        self.interceptor.pointerAcceleration = self.pointerAcceleration
+        self.interceptor.trackpadScrollInvert = self.trackpadScrollInvert
+        self.interceptor.mouseScrollInvert = self.mouseScrollInvert
+        self.interceptor.universalControlEnabled = self.universalControlEnabled
+        self.interceptor.fullSideCrossing = self.fullSideCrossing
+        self.interceptor.smartClipboardPasteEnabled = self.smartClipboardPaste
         self.interceptor.cachedMacDisplays = initialDisplays
         self.interceptor.windowsRect = initialWinRect
-        self.interceptor.mouseMode = savedMouseMode
-        self.interceptor.edgePushThreshold = savedPushThreshold
+        self.interceptor.mouseMode = activeMouseMode
+        self.interceptor.edgePushThreshold = self.edgePushThreshold
 
         self.interceptor.canActivate = { [weak self] in
             self?.isConnected ?? false
@@ -409,6 +506,8 @@ public final class AppState: ObservableObject {
 
         refreshPorts()
         recheckPermissions()
+        refreshClipboardPreview()
+        persistProfilesStore()
         startPermissionPolling()
         startAutoConnectLoop()
         attemptAutoConnectIfNeeded()
@@ -465,6 +564,162 @@ public final class AppState: ObservableObject {
         interceptor.windowsRect = rect
         UserDefaults.standard.set(rect.minX, forKey: Keys.windowsOriginX)
         UserDefaults.standard.set(rect.minY, forKey: Keys.windowsOriginY)
+        persistActiveProfile()
+    }
+
+    public var activeProfileName: String {
+        profiles.first(where: { $0.id == activeProfileID })?.name ?? "Default Windows PC"
+    }
+
+    private func makeSnapshotProfile(id: String, name: String) -> MachineProfile {
+        MachineProfile(
+            id: id,
+            name: name,
+            selectedPort: selectedPort,
+            baudrate: baudrate,
+            swapCmdCtrl: swapCmdCtrl,
+            mouseSpeed: mouseSpeed,
+            syncMacMouseSpeed: syncMacMouseSpeed,
+            autoSwitchEnglishOnWindows: autoSwitchEnglishOnWindows,
+            hideMacCursorOnWindows: hideMacCursorOnWindows,
+            pointerAcceleration: pointerAcceleration,
+            trackpadScrollInvert: trackpadScrollInvert,
+            mouseScrollInvert: mouseScrollInvert,
+            hotkeyPresetRaw: hotkeyPreset.rawValue,
+            universalControlEnabled: universalControlEnabled,
+            windowsResolutionRaw: windowsResolution.rawValue,
+            windowsOriginX: windowsRect.minX,
+            windowsOriginY: windowsRect.minY,
+            mouseModeRaw: mouseMode.rawValue,
+            edgePushThreshold: edgePushThreshold,
+            showModeHUD: showModeHUD,
+            fullSideCrossing: fullSideCrossing,
+            smartClipboardPaste: smartClipboardPaste
+        )
+    }
+
+    private func persistActiveProfile() {
+        guard !isApplyingProfile,
+              let idx = profiles.firstIndex(where: { $0.id == activeProfileID }) else {
+            return
+        }
+        profiles[idx] = makeSnapshotProfile(id: profiles[idx].id, name: profiles[idx].name)
+        persistProfilesStore()
+    }
+
+    private func persistProfilesStore() {
+        if let data = MachineProfileCodec.encode(profiles) {
+            UserDefaults.standard.set(data, forKey: Keys.machineProfiles)
+        }
+        UserDefaults.standard.set(activeProfileID, forKey: Keys.activeProfileID)
+    }
+
+    public func selectProfile(id: String) {
+        guard let idx = profiles.firstIndex(where: { $0.id == id }) else { return }
+        let profile = profiles[idx]
+
+        isApplyingProfile = true
+        defer { isApplyingProfile = false }
+
+        isEditingProfileName = false
+        activeProfileID = profile.id
+        UserDefaults.standard.set(profile.id, forKey: Keys.activeProfileID)
+
+        swapCmdCtrl = profile.swapCmdCtrl
+        mouseSpeed = profile.mouseSpeed
+        syncMacMouseSpeed = profile.syncMacMouseSpeed
+        autoSwitchEnglishOnWindows = profile.autoSwitchEnglishOnWindows
+        hideMacCursorOnWindows = profile.hideMacCursorOnWindows
+        pointerAcceleration = profile.pointerAcceleration
+        trackpadScrollInvert = profile.trackpadScrollInvert
+        mouseScrollInvert = profile.mouseScrollInvert
+        hotkeyPreset = HotkeyPreset(rawValue: profile.hotkeyPresetRaw) ?? .ctrlOptW
+        universalControlEnabled = profile.universalControlEnabled
+        let targetRes = WindowsResolutionPreset(rawValue: profile.windowsResolutionRaw) ?? .hd1080
+        windowsResolution = targetRes
+        mouseMode = MouseTrackingMode(rawValue: profile.mouseModeRaw) ?? .universalAbsolute
+        edgePushThreshold = profile.edgePushThreshold
+        showModeHUD = profile.showModeHUD
+        fullSideCrossing = profile.fullSideCrossing
+        smartClipboardPaste = profile.smartClipboardPaste
+
+        let snapped: ScreenRect
+        if let ox = profile.windowsOriginX, let oy = profile.windowsOriginY {
+            snapped = EdgeNavigator.snapWindowsRect(
+                proposedX: ox,
+                proposedY: oy,
+                winWidth: targetRes.width,
+                winHeight: targetRes.height,
+                macDisplays: macDisplays
+            )
+        } else {
+            snapped = EdgeNavigator.presetWindowsRect(
+                edge: .right,
+                winWidth: targetRes.width,
+                winHeight: targetRes.height,
+                macDisplays: macDisplays
+            )
+        }
+        windowsRect = snapped
+        interceptor.windowsRect = snapped
+        UserDefaults.standard.set(snapped.minX, forKey: Keys.windowsOriginX)
+        UserDefaults.standard.set(snapped.minY, forKey: Keys.windowsOriginY)
+
+        if !isConnected {
+            if !profile.selectedPort.isEmpty {
+                selectedPort = profile.selectedPort
+            }
+            baudrate = profile.baudrate > 0 ? profile.baudrate : 9600
+            statusMessage = "Switched to profile '\(profile.name)'."
+        } else if (!profile.selectedPort.isEmpty && profile.selectedPort != selectedPort) || profile.baudrate != baudrate {
+            statusMessage = "Switched to '\(profile.name)' (reconnect to switch port/baudrate)."
+        } else {
+            statusMessage = "Switched to profile '\(profile.name)'."
+        }
+    }
+
+    public func addMachineProfile() {
+        let newProfile = makeSnapshotProfile(
+            id: UUID().uuidString,
+            name: "Machine \(profiles.count + 1)"
+        )
+        profiles.append(newProfile)
+        selectProfile(id: newProfile.id)
+        persistProfilesStore()
+        draftProfileName = newProfile.name
+        isEditingProfileName = true
+    }
+
+    public func beginRenameActiveProfile() {
+        draftProfileName = activeProfileName
+        isEditingProfileName = true
+    }
+
+    public func commitRenameActiveProfile() {
+        let trimmed = draftProfileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let idx = profiles.firstIndex(where: { $0.id == activeProfileID }) else {
+            isEditingProfileName = false
+            return
+        }
+        profiles[idx].name = trimmed
+        isEditingProfileName = false
+        persistProfilesStore()
+    }
+
+    public func cancelRenameActiveProfile() {
+        isEditingProfileName = false
+    }
+
+    public func deleteActiveProfile() {
+        guard profiles.count > 1,
+              let idx = profiles.firstIndex(where: { $0.id == activeProfileID }) else {
+            return
+        }
+        profiles.remove(at: idx)
+        let fallbackID = profiles[min(idx, profiles.count - 1)].id
+        selectProfile(id: fallbackID)
+        persistProfilesStore()
     }
 
     public func snapWindows(to edge: WindowsEdge) {

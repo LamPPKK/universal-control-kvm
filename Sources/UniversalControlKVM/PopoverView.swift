@@ -22,6 +22,8 @@ public struct PopoverView: View {
 
                 primaryModeButton
 
+                machineProfileSection
+
                 universalControlSection
 
                 connectionSection
@@ -193,6 +195,74 @@ public struct PopoverView: View {
             .buttonStyle(.borderedProminent)
             .tint(state.isControllingWindows ? .orange : .accentColor)
             .disabled(!state.isConnected)
+        }
+    }
+
+    private var machineProfileSection: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 6) {
+                if state.isEditingProfileName {
+                    HStack(spacing: 6) {
+                        TextField("Machine name", text: $state.draftProfileName)
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit {
+                                state.commitRenameActiveProfile()
+                            }
+
+                        Button("Save") {
+                            state.commitRenameActiveProfile()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+
+                        Button("Cancel") {
+                            state.cancelRenameActiveProfile()
+                        }
+                        .controlSize(.small)
+                    }
+                } else {
+                    HStack(spacing: 6) {
+                        Picker("", selection: $state.activeProfileID) {
+                            ForEach(state.profiles) { profile in
+                                Text(profile.name).tag(profile.id)
+                            }
+                        }
+                        .labelsHidden()
+
+                        Button {
+                            state.addMachineProfile()
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .help("Add a new Windows machine profile")
+
+                        Button {
+                            state.beginRenameActiveProfile()
+                        } label: {
+                            Image(systemName: "pencil")
+                        }
+                        .help("Rename current machine profile")
+
+                        Button {
+                            state.deleteActiveProfile()
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .disabled(state.profiles.count <= 1)
+                        .help("Delete current machine profile")
+                    }
+                    .controlSize(.small)
+                }
+
+                Text("Each machine saves its own screen layout, scroll directions, mouse & hotkey settings.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 2)
+        } label: {
+            Text("Machine Profile")
+                .font(.caption.weight(.semibold))
         }
     }
 
@@ -379,7 +449,10 @@ public struct PopoverView: View {
                 Toggle("Hide macOS cursor on Windows", isOn: $state.hideMacCursorOnWindows)
                     .font(.callout)
 
-                Toggle("Invert scroll direction (Natural Scroll)", isOn: $state.scrollInvert)
+                Toggle("Invert Trackpad scroll (Natural Scroll)", isOn: $state.trackpadScrollInvert)
+                    .font(.callout)
+
+                Toggle("Invert Mouse wheel scroll", isOn: $state.mouseScrollInvert)
                     .font(.callout)
 
                 Toggle("Sync pointer speed with macOS (1:1)", isOn: $state.syncMacMouseSpeed)
@@ -563,7 +636,7 @@ public struct PopoverView: View {
                 .foregroundStyle(state.isEventTapActive ? Color.secondary : Color.orange)
 
             HStack {
-                Text("v1.7.0 • Emergency return: ⌃⌥Esc")
+                Text("v1.8.0 • Emergency return: ⌃⌥Esc")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
 

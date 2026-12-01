@@ -9,7 +9,7 @@
 [![Platform](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Swift](https://img.shields.io/badge/Swift-5.9-F05138?logo=swift&logoColor=white)](https://swift.org/)
 [![Hardware](https://img.shields.io/badge/Hardware-CH340%20%2B%20CH9329-0EA5E9)](#hardware-requirements--wiring)
-[![Version](https://img.shields.io/badge/Version-1.7.0-22C55E)](https://github.com/LamPPKK/universal-control-kvm)
+[![Version](https://img.shields.io/badge/Version-1.8.0-22C55E)](https://github.com/LamPPKK/universal-control-kvm)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [Features](#features) • [Comparison](#why-universal-control-kvm) • [Hardware](#hardware-requirements--wiring) • [Build & Run](#build-code-signing--launch) • [Permissions](#macos-permissions-setup) • [Clipboard Sync](#usage--clipboard-sync-guide) • [Shortcuts](#keyboard-shortcuts--controls) • [Troubleshooting](#troubleshooting--faq) • [Architecture](docs/ARCHITECTURE.md)
@@ -46,6 +46,8 @@ To Windows, the cable appears as a genuine **plug-and-play USB composite Keyboar
 
 ### Native macOS Ergonomics
 - **1:1 macOS Pointer Speed Sync:** Passes macOS's native `kCGMouseEventDeltaX/Y` tracking speed and acceleration directly by default, or lets you switch to a custom sensitivity slider (`0.5x–5.0x`) and pointer curve.
+- **Separate Trackpad & Mouse Scroll Directions:** Independently toggle natural scroll inversion for your Apple Trackpad (`scrollWheelEventIsContinuous`) versus an external mouse scroll wheel.
+- **Per-Machine Settings Profiles:** Save distinct display arrangements, scroll directions, mouse speed/mode, hotkeys, and serial settings per Windows PC — switch profiles from the popover in one click when moving your Mac between desks.
 - **Auto-Hide macOS Cursor:** Parks the Mac cursor cleanly at the entry point, conceals it behind a balanced `NSCursor.hide()` + transparent `.screenSaver` shield window, and restores both cursor visibility and the previously focused macOS window on return.
 - **Auto-Switch Keyboard Input Source:** Automatically switches macOS to an English/ASCII input source (`ABC` / `US`) upon entering Windows so local IMEs (such as Vietnamese Telex/VNI) never corrupt HID scancodes, and restores your previous macOS layout when you glide back.
 - **Native Menu Bar Polish:** Custom Universal Control-inspired app icon, `display.2` menu bar indicator reflecting connection & active Windows control state, and automatic CH340 USB cable connection on launch.
