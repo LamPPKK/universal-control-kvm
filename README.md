@@ -1,0 +1,90 @@
+# Universal Control KVM
+
+**Universal Control KVM** is a native macOS Menu Bar application (Swift + AppKit + SwiftUI) that lets you seamlessly share your Mac's keyboard, mouse, and trackpad with a Windows PC over an inexpensive **CH340 + CH9329 USB-to-HID cable** — **no software or drivers required on Windows**, and **no manual toggle shortcut needed**.
+
+Move your cursor across the screen edge between your Mac displays and Windows just like Apple Universal Control.
+
+---
+
+## Features
+
+- **Zero-Barrier Seamless KM:** Glide the cursor across any configured screen border to switch keyboard & mouse control between macOS and Windows automatically (with fast-flick overshoot carryover).
+- **Multi-Monitor Mac Arrangement Canvas:** Reads all connected macOS displays with their true positions and resolutions, lets you drag and snap the `Windows` display to any edge (even across stepped multi-monitor setups), and highlights active crossing seams.
+- **1:1 macOS Pointer Speed Sync:** Uses macOS's native `kCGMouseEventDeltaX/Y` tracking speed and acceleration directly by default, or lets you switch to custom scaling/acceleration.
+- **Auto-Switch Keyboard Input Source:** Automatically switches macOS to an English/ASCII keyboard layout when entering Windows (preventing local IME/Telex interference) and restores your previous input source upon returning.
+- **Auto-Hide macOS Cursor:** Hides the macOS cursor while controlling Windows and restores both cursor visibility and the active macOS app when returning.
+- **Hardware-Level Emulation (CH9329):** Emulates standard USB HID keyboard (`0x02`) and absolute/relative mouse (`0x04` / `0x05`) with wire-rate serial pacing to eliminate TX buffer lag.
+- **Relative Mouse Mode (Games / 3D):** Optional relative delta mode for 3D apps and games, plus quick Windows shortcuts (`Win+R`, `Win+L`, `Ctrl+Alt+Del`) and emergency hotkey return (`⌃⌥Esc`).
+
+---
+
+## Hardware Wiring
+
+Plug the **CH340 + CH9329** USB-to-HID cable in the correct direction:
+
+| Cable End | Connect To | Role |
+| :--- | :--- | :--- |
+| **CH340 port** | **Mac** | Serial UART bridge (`/dev/cu.usbserial-*`) receiving commands from Universal Control KVM |
+| **CH9329 port** | **Windows** | Emulates plug-and-play USB HID keyboard & mouse (no Windows software needed) |
+
+*(Modern macOS versions include built-in CH340 drivers. If no `/dev/cu.usbserial-*` port appears, install the WCH `CH34xVCPDriver`.)*
+
+---
+
+## Build & Run
+
+Requires macOS 13+ and Xcode Command Line Tools (`swift`).
+
+```bash
+# Run unit tests
+swift run UniversalControlKVMTestRunner
+
+# Build and sign dist/Universal Control KVM.app
+chmod +x scripts/build_app.sh
+./scripts/build_app.sh
+
+# Launch the app
+open "dist/Universal Control KVM.app"
+```
+
+### Optional: Persistent Code Signing Identity (Recommended)
+
+By default, `./scripts/build_app.sh` ad-hoc signs (`-`) the `.app` bundle. On macOS, rebuilding with an ad-hoc signature changes the binary's CDHash, which may require re-granting Accessibility permission after each rebuild. To avoid this, pass a self-signed or Apple Development certificate identity:
+
+```bash
+SIGN_IDENTITY="Your Signing Certificate Name" ./scripts/build_app.sh
+```
+
+---
+
+## macOS Permissions Setup
+
+Global keyboard and mouse interception (`CGEventTap`) requires explicit macOS privacy permissions:
+
+1. Open **Universal Control KVM** from the Menu Bar and click **Open Settings** (or go to **System Settings → Privacy & Security → Accessibility** / **Device Control and Data Access**).
+2. Enable **Universal Control KVM.app** (and **Input Monitoring** if prompted).
+3. Click **Relaunch App** inside the popover if `Tap: OFF` still appears after toggling permission.
+4. Once the bottom status line shows `Tap: ON` and `Cursor: (x, y)` updates as you move your mouse, seamless edge crossing is live.
+
+---
+
+## Usage
+
+1. Plug in the CH340 + CH9329 cable (CH340 → Mac, CH9329 → Windows). **Auto-connect** opens the serial port automatically on launch (or click **Auto-Detect**).
+2. In **Display Arrangement & Universal Control**, drag the blue **Windows** screen next to any Mac display edge. The glowing cyan border marks where the cursor will cross.
+3. Simply move your cursor across the cyan edge to control Windows, and glide back across the facing edge to return to macOS.
+4. **Shortcuts:**
+   - `⌃⌥W` (configurable to `⌃⌥Space` or `⌃⌥Tab`): Manual toggle between Mac and Windows.
+   - `⌃⌥Esc`: Emergency return to macOS (always releases all held keys, unhides the Mac cursor, and restores input source).
+
+---
+
+## Documentation
+
+- [Architecture & CH9329 Protocol Guide](docs/ARCHITECTURE.md)
+
+---
+
+## License
+
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](LICENSE) for full terms.
