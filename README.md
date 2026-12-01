@@ -12,7 +12,7 @@
 [![Version](https://img.shields.io/badge/Version-1.8.0-22C55E)](https://github.com/LamPPKK/universal-control-kvm)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-[Features](#features) • [Comparison](#why-universal-control-kvm) • [Hardware](#hardware-requirements--wiring) • [Build & Run](#build-code-signing--launch) • [Permissions](#macos-permissions-setup) • [Clipboard Sync](#usage--clipboard-sync-guide) • [Shortcuts](#keyboard-shortcuts--controls) • [Troubleshooting](#troubleshooting--faq) • [Architecture](docs/ARCHITECTURE.md)
+[Features](#features) • [Comparison](#why-universal-control-kvm) • [Hardware](#hardware-requirements--wiring) • [Build & Run](#build-code-signing--launch) • [Permissions](#macos-permissions-setup) • [Clipboard Sync](#usage--clipboard-sync-guide) • [Shortcuts](#keyboard-shortcuts--controls) • [Troubleshooting](#troubleshooting--faq) • [Architecture](docs/ARCHITECTURE.md) • [Rust Roadmap](docs/ROADMAP_RUST.md)
 
 </div>
 
@@ -216,6 +216,7 @@ Verify the **CH340 end** is connected to your Mac (not Windows). Try another USB
 
 - [Architecture & Protocol Guide](docs/ARCHITECTURE.md) — Threading model, full CH9329 binary protocol, wire-rate coalescing, `UC-HID` clipboard framing, and display crossing math.
 - [Windows HID Helper Guide](WindowsHelper/README.md) — Setup, CLI flags, auto-start on login, and user-mode HID details.
+- [Cross-Platform Rust Roadmap (Linux & Windows)](docs/ROADMAP_RUST.md) — Planned Cargo workspace, Linux `evdev` / Windows Raw Input host engines, and unified Rust HID helper.
 
 ---
 
