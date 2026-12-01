@@ -184,6 +184,14 @@ public final class CH9329Controller {
 
     private var isScheduled = false
     private var connected = false
+    private var _isTyping = false
+    private var typingCancelFlag = false
+
+    public var isTyping: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _isTyping
+    }
 
     public var mouseMode: MouseTrackingMode {
         get {
@@ -199,6 +207,7 @@ public final class CH9329Controller {
     }
 
     public var onWriteError: ((Error) -> Void)?
+    public var onTypingStateChanged: ((Bool) -> Void)?
 
     public init() {}
 
@@ -208,6 +217,8 @@ public final class CH9329Controller {
 
         lock.lock()
         connected = true
+        _isTyping = false
+        typingCancelFlag = false
         activeBaudrate = max(9600, baudrate)
         buttonsChanged = false
         lastMouseWriteTime = 0
@@ -251,6 +262,8 @@ public final class CH9329Controller {
     }
 
     public func disconnect() {
+        cancelTyping()
+
         lock.lock()
         let wasConnected = connected
         lock.unlock()
@@ -265,6 +278,8 @@ public final class CH9329Controller {
 
         lock.lock()
         connected = false
+        _isTyping = false
+        typingCancelFlag = false
         modifiers = 0
         pressedKeys.removeAll()
         kbDirty = false
@@ -429,6 +444,165 @@ public final class CH9329Controller {
 
     public func sendCtrlAltDel() {
         tapKey(0x4C, modifier: 0x01 | 0x04, holdMs: 60)
+    }
+
+    /// Cancels an active clipboard typing or Unicode sync operation.
+    public func cancelTyping() {
+        lock.lock()
+        typingCancelFlag = true
+        lock.unlock()
+    }
+
+    /// Types printable ASCII text (plus Tab and Enter) to Windows as USB HID keystrokes.
+    /// Runs asynchronously on `serialQueue` and reports `(completedWithoutCancel, typedCount, totalCount)`.
+    public func typeText(_ text: String, onComplete: ((Bool, Int, Int) -> Void)? = nil) {
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
+        let keystrokes = normalized.compactMap { KeyMap.hidKeystroke(for: $0) }
+        guard !keystrokes.isEmpty else {
+            onComplete?(true, 0, 0)
+            return
+        }
+
+        lock.lock()
+        guard connected, !_isTyping else {
+            lock.unlock()
+            onComplete?(false, 0, keystrokes.count)
+            return
+        }
+        _isTyping = true
+        typingCancelFlag = false
+        modifiers = 0
+        pressedKeys.removeAll()
+        kbDirty = false
+        let baud = activeBaudrate
+        lock.unlock()
+
+        onTypingStateChanged?(true)
+
+        serialQueue.async { [weak self] in
+            guard let self = self else { return }
+            let (completed, typed) = self.writeKeystrokesSync(keystrokes, baudrate: baud)
+            self.finishTypingState()
+            onComplete?(completed, typed, keystrokes.count)
+        }
+    }
+
+    /// Pushes arbitrary UTF-8 text (Vietnamese, emoji, symbols) into the real Windows clipboard
+    /// by invoking `Win+R` and executing a Base64-encoded PowerShell `Set-Clipboard` command.
+    public func syncUnicodeClipboardToWindows(_ text: String, onComplete: ((Bool) -> Void)? = nil) {
+        guard !text.isEmpty else {
+            onComplete?(false)
+            return
+        }
+        let command = KeyMap.buildWindowsSetClipboardCommand(for: text) + "\n"
+        let keystrokes = command.compactMap { KeyMap.hidKeystroke(for: $0) }
+        guard !keystrokes.isEmpty else {
+            onComplete?(false)
+            return
+        }
+
+        lock.lock()
+        guard connected, !_isTyping else {
+            lock.unlock()
+            onComplete?(false)
+            return
+        }
+        _isTyping = true
+        typingCancelFlag = false
+        modifiers = 0
+        pressedKeys.removeAll()
+        kbDirty = false
+        let baud = activeBaudrate
+        lock.unlock()
+
+        onTypingStateChanged?(true)
+
+        serialQueue.async { [weak self] in
+            guard let self = self else { return }
+            defer { self.finishTypingState() }
+
+            do {
+                let clearPkt = CH9329Protocol.keyboardPacket(modifier: 0x00, keys: [])
+                try self.port.write(clearPkt)
+                usleep(20_000)
+
+                // Open Windows Run dialog (Win + R)
+                try self.port.write(CH9329Protocol.keyboardPacket(modifier: 0x08, keys: [0x15]))
+                usleep(50_000)
+                try self.port.write(clearPkt)
+
+                // Wait ~420ms in short slices so Ctrl+Opt+Esc cancels immediately if pressed
+                for _ in 0..<11 {
+                    if self.shouldAbortTyping() {
+                        onComplete?(false)
+                        return
+                    }
+                    usleep(38_000)
+                }
+
+                // Ensure any pre-filled Run text is selected before typing
+                try self.port.write(CH9329Protocol.keyboardPacket(modifier: 0x01, keys: [0x04])) // Ctrl+A
+                usleep(30_000)
+                try self.port.write(clearPkt)
+                usleep(30_000)
+            } catch {
+                self.onWriteError?(error)
+                onComplete?(false)
+                return
+            }
+
+            let (completed, _) = self.writeKeystrokesSync(keystrokes, baudrate: baud)
+            onComplete?(completed)
+        }
+    }
+
+    private func shouldAbortTyping() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return typingCancelFlag || !connected
+    }
+
+    private func finishTypingState() {
+        lock.lock()
+        _isTyping = false
+        typingCancelFlag = false
+        lock.unlock()
+        onTypingStateChanged?(false)
+    }
+
+    private func writeKeystrokesSync(_ keystrokes: [KeyMap.HIDKeystroke], baudrate: Int) -> (Bool, Int) {
+        let holdUs: useconds_t = (baudrate >= 115200) ? 5_000 : 16_000
+        let gapUs: useconds_t = (baudrate >= 115200) ? 7_000 : 18_000
+        let clearPkt = CH9329Protocol.keyboardPacket(modifier: 0x00, keys: [])
+
+        do {
+            try port.write(clearPkt)
+            usleep(15_000)
+        } catch {
+            onWriteError?(error)
+            return (false, 0)
+        }
+
+        var typed = 0
+        for stroke in keystrokes {
+            if shouldAbortTyping() {
+                try? port.write(clearPkt)
+                return (false, typed)
+            }
+            let downPkt = CH9329Protocol.keyboardPacket(modifier: stroke.modifier, keys: [stroke.keycode])
+            do {
+                try port.write(downPkt)
+                usleep(holdUs)
+                try port.write(clearPkt)
+                usleep(gapUs)
+                typed += 1
+            } catch {
+                try? port.write(clearPkt)
+                onWriteError?(error)
+                return (false, typed)
+            }
+        }
+        return (true, typed)
     }
 
     private func scheduleDrainLocked() {

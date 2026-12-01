@@ -51,6 +51,7 @@ public final class InputInterceptor {
         didSet { controller.mouseMode = mouseMode }
     }
     public var edgePushThreshold: Double = 0.0
+    public var smartClipboardPasteEnabled: Bool = true
 
     public var canActivate: () -> Bool = { true }
     public var onModeChanged: ((Bool) -> Void)?
@@ -58,6 +59,9 @@ public final class InputInterceptor {
     public var onEdgePushProgress: ((WindowsEdge, ScreenRect, Double, Double, Double) -> Void)?
     public var onEdgePushEnd: (() -> Void)?
     public var onCursorDebug: ((Int, Int) -> Void)?
+    public var onRequestSmartPaste: (() -> Bool)?
+    public var onRequestForcePaste: (() -> Void)?
+    public var onWindowsCopyOrCut: (() -> Void)?
 
     public var isRunning: Bool { eventTap != nil }
     public private(set) var isControllingWindows: Bool = false
@@ -77,6 +81,7 @@ public final class InputInterceptor {
     private var lastReturnPushTime: TimeInterval = 0
     private var lastTransitionTime: TimeInterval = 0
     private var activeButtonsMask: UInt8 = 0x00
+    private var suppressedPasteKeyUp: Bool = false
 
     public init(controller: CH9329Controller) {
         self.controller = controller
@@ -311,7 +316,14 @@ public final class InputInterceptor {
             }
 
             if isControllingWindows && hasCtrlOpt && keycode == 0x35 { // Esc emergency return
+                controller.cancelTyping()
                 exitWindowsMode(warpMacTo: nil)
+                return nil
+            }
+
+            if isControllingWindows && hasCtrlOpt && keycode == 0x09 { // Ctrl+Opt+V direct paste
+                suppressedPasteKeyUp = true
+                onRequestForcePaste?()
                 return nil
             }
         }
@@ -389,8 +401,25 @@ public final class InputInterceptor {
 
         case .keyDown, .keyUp:
             let keycode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+            let mods = hidModifiers(from: flags)
+
+            if keycode == 0x09 { // V key
+                if type == .keyDown && mods == 0x01 && smartClipboardPasteEnabled {
+                    if onRequestSmartPaste?() == true {
+                        suppressedPasteKeyUp = true
+                        return nil
+                    }
+                } else if type == .keyUp && suppressedPasteKeyUp {
+                    suppressedPasteKeyUp = false
+                    return nil
+                }
+            }
+
+            if type == .keyDown && mods == 0x01 && (keycode == 0x08 || keycode == 0x07) { // Ctrl+C or Ctrl+X
+                onWindowsCopyOrCut?()
+            }
+
             if let hid = KeyMap.hidCode(for: keycode) {
-                let mods = hidModifiers(from: flags)
                 if type == .keyDown {
                     controller.keyDown(hid, modifiers: mods)
                 } else {

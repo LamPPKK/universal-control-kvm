@@ -111,4 +111,100 @@ public enum KeyMap {
     public static func hidCode(for macKeycode: UInt16) -> UInt8? {
         macKeycodeToHID[macKeycode]
     }
+
+    public struct HIDKeystroke: Equatable {
+        public let keycode: UInt8
+        public let modifier: UInt8
+
+        public init(keycode: UInt8, modifier: UInt8 = 0) {
+            self.keycode = keycode
+            self.modifier = modifier
+        }
+    }
+
+    private static let punctuationKeystrokes: [Character: HIDKeystroke] = [
+        " ": HIDKeystroke(keycode: 0x2C),
+        "\t": HIDKeystroke(keycode: 0x2B),
+        "\n": HIDKeystroke(keycode: 0x28),
+        "\r": HIDKeystroke(keycode: 0x28),
+        "\r\n": HIDKeystroke(keycode: 0x28),
+        "!": HIDKeystroke(keycode: 0x1E, modifier: 0x02),
+        "@": HIDKeystroke(keycode: 0x1F, modifier: 0x02),
+        "#": HIDKeystroke(keycode: 0x20, modifier: 0x02),
+        "$": HIDKeystroke(keycode: 0x21, modifier: 0x02),
+        "%": HIDKeystroke(keycode: 0x22, modifier: 0x02),
+        "^": HIDKeystroke(keycode: 0x23, modifier: 0x02),
+        "&": HIDKeystroke(keycode: 0x24, modifier: 0x02),
+        "*": HIDKeystroke(keycode: 0x25, modifier: 0x02),
+        "(": HIDKeystroke(keycode: 0x26, modifier: 0x02),
+        ")": HIDKeystroke(keycode: 0x27, modifier: 0x02),
+        "-": HIDKeystroke(keycode: 0x2D),
+        "_": HIDKeystroke(keycode: 0x2D, modifier: 0x02),
+        "=": HIDKeystroke(keycode: 0x2E),
+        "+": HIDKeystroke(keycode: 0x2E, modifier: 0x02),
+        "[": HIDKeystroke(keycode: 0x2F),
+        "{": HIDKeystroke(keycode: 0x2F, modifier: 0x02),
+        "]": HIDKeystroke(keycode: 0x30),
+        "}": HIDKeystroke(keycode: 0x30, modifier: 0x02),
+        "\\": HIDKeystroke(keycode: 0x31),
+        "|": HIDKeystroke(keycode: 0x31, modifier: 0x02),
+        ";": HIDKeystroke(keycode: 0x33),
+        ":": HIDKeystroke(keycode: 0x33, modifier: 0x02),
+        "'": HIDKeystroke(keycode: 0x34),
+        "\"": HIDKeystroke(keycode: 0x34, modifier: 0x02),
+        "`": HIDKeystroke(keycode: 0x35),
+        "~": HIDKeystroke(keycode: 0x35, modifier: 0x02),
+        ",": HIDKeystroke(keycode: 0x36),
+        "<": HIDKeystroke(keycode: 0x36, modifier: 0x02),
+        ".": HIDKeystroke(keycode: 0x37),
+        ">": HIDKeystroke(keycode: 0x37, modifier: 0x02),
+        "/": HIDKeystroke(keycode: 0x38),
+        "?": HIDKeystroke(keycode: 0x38, modifier: 0x02)
+    ]
+
+    /// Maps an ASCII character (US QWERTY) to USB HID keycode + Shift modifier.
+    public static func hidKeystroke(for character: Character) -> HIDKeystroke? {
+        if let mapped = punctuationKeystrokes[character] {
+            return mapped
+        }
+        guard character.unicodeScalars.count == 1,
+              let scalar = character.unicodeScalars.first,
+              scalar.isASCII else {
+            return nil
+        }
+        let value = UInt8(scalar.value)
+        if value >= 0x61 && value <= 0x7A { // 'a'...'z'
+            return HIDKeystroke(keycode: 0x04 + (value - 0x61))
+        }
+        if value >= 0x41 && value <= 0x5A { // 'A'...'Z'
+            return HIDKeystroke(keycode: 0x04 + (value - 0x41), modifier: 0x02)
+        }
+        if value >= 0x31 && value <= 0x39 { // '1'...'9'
+            return HIDKeystroke(keycode: 0x1E + (value - 0x31))
+        }
+        if value == 0x30 { // '0'
+            return HIDKeystroke(keycode: 0x27)
+        }
+        return nil
+    }
+
+    /// Returns true if all characters in `text` can be typed directly via US QWERTY HID keystrokes.
+    public static func isPureASCII(_ text: String) -> Bool {
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            let isAllowedControl = (v == 0x09 || v == 0x0A || v == 0x0D)
+            let isPrintableASCII = (v >= 0x20 && v <= 0x7E)
+            if !isAllowedControl && !isPrintableASCII {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Builds a pure-ASCII PowerShell command that writes arbitrary UTF-8 (e.g. Vietnamese, emoji)
+    /// into the Windows clipboard via Base64 decoding without escaping hazards.
+    public static func buildWindowsSetClipboardCommand(for text: String) -> String {
+        let b64 = Data(text.utf8).base64EncodedString()
+        return "powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command \"$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('\(b64)'));Set-Clipboard -Value $t\""
+    }
 }

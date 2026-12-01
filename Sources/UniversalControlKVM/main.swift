@@ -52,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             appState.refreshPorts()
             appState.refreshDisplays()
             appState.recheckPermissions()
+            appState.refreshClipboardPreview()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }

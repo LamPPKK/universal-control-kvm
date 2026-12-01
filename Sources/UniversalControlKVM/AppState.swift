@@ -125,6 +125,12 @@ public final class AppState: ObservableObject {
             interceptor.fullSideCrossing = fullSideCrossing
         }
     }
+    @Published public var smartClipboardPaste: Bool {
+        didSet {
+            UserDefaults.standard.set(smartClipboardPaste, forKey: Keys.smartClipboardPaste)
+            interceptor.smartClipboardPasteEnabled = smartClipboardPaste
+        }
+    }
 
     @Published public private(set) var isConnected: Bool = false
     @Published public private(set) var isControllingWindows: Bool = false
@@ -134,6 +140,9 @@ public final class AppState: ObservableObject {
     @Published public private(set) var hasInputMonitoringPermission: Bool = false
     @Published public private(set) var isEventTapActive: Bool = false
     @Published public private(set) var debugCursorText: String = "—"
+    @Published public private(set) var isTypingClipboard: Bool = false
+    @Published public private(set) var clipboardPreview: String = ""
+    @Published public private(set) var clipboardIsASCII: Bool = true
     @Published public var statusMessage: String?
     @Published public var errorMessage: String?
 
@@ -144,6 +153,7 @@ public final class AppState: ObservableObject {
     private let edgeIndicator = EdgeIndicatorOverlay()
     private let inputSourceManager = InputSourceManager()
     private let cursorHider = MacCursorHider()
+    private let clipboardManager = ClipboardManager()
 
     public var onStatusUpdate: ((_ isConnected: Bool, _ isControllingWindows: Bool) -> Void)?
 
@@ -172,6 +182,7 @@ public final class AppState: ObservableObject {
         static let autoConnect = "UniversalControlKVM.autoConnect"
         static let showModeHUD = "UniversalControlKVM.showModeHUD"
         static let fullSideCrossing = "UniversalControlKVM.fullSideCrossing"
+        static let smartClipboardPaste = "UniversalControlKVM.smartClipboardPaste"
     }
 
     public init() {
@@ -191,6 +202,7 @@ public final class AppState: ObservableObject {
         let savedAutoConnect = defaults.object(forKey: Keys.autoConnect) as? Bool ?? true
         let savedShowHUD = defaults.object(forKey: Keys.showModeHUD) as? Bool ?? false
         let savedFullSide = defaults.object(forKey: Keys.fullSideCrossing) as? Bool ?? true
+        let savedSmartClipboard = defaults.object(forKey: Keys.smartClipboardPaste) as? Bool ?? true
 
         let initialDisplays = Self.fetchMacDisplays()
         let initialWinRect: ScreenRect
@@ -231,6 +243,7 @@ public final class AppState: ObservableObject {
         self.autoConnect = savedAutoConnect
         self.showModeHUD = savedShowHUD
         self.fullSideCrossing = savedFullSide
+        self.smartClipboardPaste = savedSmartClipboard
 
         self.interceptor = InputInterceptor(controller: controller)
         self.interceptor.hotkeyPreset = savedHotkey
@@ -241,6 +254,7 @@ public final class AppState: ObservableObject {
         self.interceptor.scrollInvert = self.scrollInvert
         self.interceptor.universalControlEnabled = savedUniversal
         self.interceptor.fullSideCrossing = savedFullSide
+        self.interceptor.smartClipboardPasteEnabled = savedSmartClipboard
         self.interceptor.cachedMacDisplays = initialDisplays
         self.interceptor.windowsRect = initialWinRect
         self.interceptor.mouseMode = savedMouseMode
@@ -250,6 +264,24 @@ public final class AppState: ObservableObject {
             self?.isConnected ?? false
         }
 
+        self.controller.onTypingStateChanged = { [weak self] typing in
+            Task { @MainActor [weak self] in
+                self?.isTypingClipboard = typing
+            }
+        }
+
+        self.interceptor.onRequestSmartPaste = { [weak self] in
+            self?.handleSmartPaste() ?? false
+        }
+
+        self.interceptor.onRequestForcePaste = { [weak self] in
+            self?.pasteClipboardToWindows()
+        }
+
+        self.interceptor.onWindowsCopyOrCut = { [weak self] in
+            self?.clipboardManager.markWindowsClipboardOwned()
+        }
+
         self.interceptor.onModeChanged = { [weak self] active in
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
@@ -257,6 +289,8 @@ public final class AppState: ObservableObject {
                 self.edgeIndicator.hide()
 
                 if active {
+                    self.clipboardManager.pollMacClipboardChange()
+                    self.refreshClipboardPreview()
                     if self.autoSwitchEnglishOnWindows {
                         self.inputSourceManager.switchToEnglish()
                     }
@@ -266,6 +300,7 @@ public final class AppState: ObservableObject {
                         )
                     }
                 } else {
+                    self.controller.cancelTyping()
                     self.cursorHider.showCursor()
                     self.inputSourceManager.restorePreviousSource()
                 }
@@ -618,6 +653,103 @@ public final class AppState: ObservableObject {
     public func releaseAllKeys() {
         guard isConnected else { return }
         controller.releaseAll()
+    }
+
+    public func refreshClipboardPreview() {
+        guard let raw = clipboardManager.currentText() else {
+            clipboardPreview = ""
+            clipboardIsASCII = true
+            return
+        }
+        clipboardIsASCII = KeyMap.isPureASCII(raw)
+        let singleLine = raw
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\t", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if singleLine.count > 44 {
+            clipboardPreview = String(singleLine.prefix(44)) + "…"
+        } else {
+            clipboardPreview = singleLine
+        }
+    }
+
+    private func handleSmartPaste() -> Bool {
+        clipboardManager.pollMacClipboardChange()
+        refreshClipboardPreview()
+        guard clipboardManager.hasFreshMacClipboard,
+              let text = clipboardManager.currentText() else {
+            return false
+        }
+        guard KeyMap.isPureASCII(text) else {
+            statusMessage = "Unicode clipboard detected — use 'Sync Unicode' in the menu bar."
+            return false
+        }
+        clipboardManager.consumeFreshClipboard()
+        typeTextToWindows(text)
+        return true
+    }
+
+    public func pasteClipboardToWindows() {
+        guard isConnected else {
+            errorMessage = "Connect a serial port before pasting to Windows."
+            return
+        }
+        clipboardManager.pollMacClipboardChange()
+        refreshClipboardPreview()
+        guard let text = clipboardManager.currentText() else {
+            statusMessage = "Mac clipboard has no text to type."
+            return
+        }
+        guard KeyMap.isPureASCII(text) else {
+            statusMessage = "Clipboard contains Unicode text — use 'Sync Unicode' in the menu bar."
+            return
+        }
+        clipboardManager.consumeFreshClipboard()
+        typeTextToWindows(text)
+    }
+
+    private func typeTextToWindows(_ text: String) {
+        errorMessage = nil
+        statusMessage = "Typing \(text.count) chars to Windows…"
+        controller.typeText(text) { [weak self] completed, typed, total in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                if completed {
+                    self.statusMessage = "Typed \(typed) chars to Windows."
+                } else {
+                    self.statusMessage = "Typing stopped (\(typed)/\(total) chars)."
+                }
+            }
+        }
+    }
+
+    public func syncUnicodeClipboardToWindows() {
+        guard isConnected else {
+            errorMessage = "Connect a serial port before syncing clipboard."
+            return
+        }
+        clipboardManager.pollMacClipboardChange()
+        refreshClipboardPreview()
+        guard let text = clipboardManager.currentText() else {
+            statusMessage = "Mac clipboard has no text to sync."
+            return
+        }
+        clipboardManager.consumeFreshClipboard()
+        errorMessage = nil
+        statusMessage = "Syncing UTF-8 clipboard to Windows via PowerShell…"
+        controller.syncUnicodeClipboardToWindows(text) { [weak self] completed in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.statusMessage = completed
+                    ? "Windows clipboard updated (press Ctrl+V on Windows)."
+                    : "Unicode clipboard sync cancelled."
+            }
+        }
+    }
+
+    public func stopClipboardTyping() {
+        controller.cancelTyping()
     }
 
     public func shutdown() {

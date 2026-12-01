@@ -75,7 +75,11 @@ Global keyboard and mouse interception (`CGEventTap`) requires explicit macOS pr
 3. Simply move your cursor across the cyan edge to control Windows, and glide back across the facing edge to return to macOS.
 4. **Shortcuts:**
    - `⌃⌥W` (configurable to `⌃⌥Space` or `⌃⌥Tab`): Manual toggle between Mac and Windows.
-   - `⌃⌥Esc`: Emergency return to macOS (always releases all held keys, unhides the Mac cursor, and restores input source).
+   - `⌃⌥V`: Type the current Mac ASCII clipboard directly into the focused Windows field.
+   - `⌃⌥Esc`: Emergency return to macOS (always cancels active typing, releases all held keys, unhides the Mac cursor, and restores input source).
+5. **Clipboard (Mac → Windows):**
+   - **Smart Paste:** Copy ASCII text on Mac, move onto Windows, and press `Ctrl+V` (or `⌘V` with **Swap Command ↔ Ctrl** enabled). Universal Control KVM automatically types the fresh Mac clipboard once, then returns `Ctrl+V` to Windows native paste (or whenever you press `Ctrl+C` / `Ctrl+X` on Windows).
+   - **Unicode / Vietnamese Sync:** Click **Sync Unicode** in the menu bar popover to push UTF-8 text (such as Vietnamese or emoji) into the Windows clipboard via a Base64-encoded PowerShell `Set-Clipboard` command (`Win+R`), requiring zero Windows software.
 
 ---
 

@@ -357,8 +357,42 @@ runTest("testSyncWithMacOSPointerSpeed") {
     expect(synced.dx == 12.0 && synced.dy == -7.0, "syncWithMacOS should pass macOS deltas 1:1")
 }
 
+runTest("testASCIIKeystrokeMapping") {
+    let lowerA = KeyMap.hidKeystroke(for: "a")
+    expect(lowerA == KeyMap.HIDKeystroke(keycode: 0x04, modifier: 0x00), "'a' should map to 0x04 without Shift")
+
+    let upperA = KeyMap.hidKeystroke(for: "A")
+    expect(upperA == KeyMap.HIDKeystroke(keycode: 0x04, modifier: 0x02), "'A' should map to 0x04 with Left Shift")
+
+    let bang = KeyMap.hidKeystroke(for: "!")
+    expect(bang == KeyMap.HIDKeystroke(keycode: 0x1E, modifier: 0x02), "'!' should map to Shift+1")
+
+    let enter = KeyMap.hidKeystroke(for: "\n")
+    expect(enter == KeyMap.HIDKeystroke(keycode: 0x28, modifier: 0x00), "Newline should map to HID Enter")
+
+    let crlf = KeyMap.hidKeystroke(for: Character("\r\n"))
+    expect(crlf == KeyMap.HIDKeystroke(keycode: 0x28, modifier: 0x00), "CRLF should map to HID Enter")
+
+    expect(KeyMap.hidKeystroke(for: "ế") == nil, "Non-ASCII Vietnamese character should return nil")
+}
+
+runTest("testIsPureASCII") {
+    expect(KeyMap.isPureASCII("Hello, World! 123\n\t~"), "Printable ASCII + whitespace should be pure ASCII")
+    expect(!KeyMap.isPureASCII("Xin chào Việt Nam"), "Vietnamese diacritics should not be pure ASCII")
+    expect(!KeyMap.isPureASCII("Build ✅"), "Emoji should not be pure ASCII")
+}
+
+runTest("testBuildWindowsSetClipboardCommandBase64") {
+    let sample = "Xin chào từ Universal Control KVM 🚀"
+    let cmd = KeyMap.buildWindowsSetClipboardCommand(for: sample)
+    expect(KeyMap.isPureASCII(cmd), "Generated PowerShell command must be pure ASCII")
+    let expectedB64 = Data(sample.utf8).base64EncodedString()
+    expect(cmd.contains(expectedB64), "PowerShell command must embed UTF-8 Base64 payload")
+    expect(cmd.contains("Set-Clipboard"), "PowerShell command must invoke Set-Clipboard")
+}
+
 if failureCount > 0 {
     fputs("Total failures: \(failureCount)\n", stderr)
     exit(1)
 }
-print("All 14 tests passed.")
+print("All 17 tests passed.")

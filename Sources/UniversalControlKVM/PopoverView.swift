@@ -28,6 +28,8 @@ public struct PopoverView: View {
 
                 controlsSection
 
+                clipboardSection
+
                 quickActionsSection
 
                 footerSection
@@ -407,6 +409,74 @@ public struct PopoverView: View {
         }
     }
 
+    private var clipboardSection: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 7) {
+                Toggle("Smart Paste (auto-type Mac ASCII on Ctrl+V / ⌘V)", isOn: $state.smartClipboardPaste)
+                    .font(.callout)
+
+                HStack(spacing: 6) {
+                    if state.clipboardPreview.isEmpty {
+                        Text("Mac clipboard is empty")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text(state.clipboardPreview)
+                            .font(.caption.monospaced())
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .foregroundStyle(.primary)
+                        Spacer(minLength: 4)
+                        Text(state.clipboardIsASCII ? "ASCII" : "Unicode")
+                            .font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(state.clipboardIsASCII ? Color.green.opacity(0.18) : Color.blue.opacity(0.18))
+                            )
+                            .foregroundStyle(state.clipboardIsASCII ? Color.green : Color.blue)
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    Button("Type (⌃⌥V)") {
+                        state.pasteClipboardToWindows()
+                    }
+                    .disabled(!state.isConnected || state.clipboardPreview.isEmpty || !state.clipboardIsASCII || state.isTypingClipboard)
+                    .help("Type Mac ASCII clipboard directly into the active Windows field")
+
+                    Button("Sync Unicode") {
+                        state.syncUnicodeClipboardToWindows()
+                    }
+                    .disabled(!state.isConnected || state.clipboardPreview.isEmpty || state.isTypingClipboard)
+                    .help("Push UTF-8 / Vietnamese text to Windows clipboard via Win+R PowerShell")
+
+                    if state.isTypingClipboard {
+                        Spacer()
+                        Button("Stop") {
+                            state.stopClipboardTyping()
+                        }
+                        .tint(.red)
+                    } else {
+                        Spacer()
+                        Button {
+                            state.refreshClipboardPreview()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .help("Refresh Mac clipboard preview")
+                    }
+                }
+                .controlSize(.small)
+            }
+            .padding(.vertical, 2)
+        } label: {
+            Text("Clipboard (Mac → Windows)")
+                .font(.caption.weight(.semibold))
+        }
+    }
+
     private var quickActionsSection: some View {
         GroupBox {
             HStack(spacing: 6) {
@@ -432,7 +502,7 @@ public struct PopoverView: View {
                 .foregroundStyle(state.isEventTapActive ? Color.secondary : Color.orange)
 
             HStack {
-                Text("v1.5.0 • Emergency return: ⌃⌥Esc")
+                Text("v1.6.0 • Emergency return: ⌃⌥Esc")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
 
