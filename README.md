@@ -47,9 +47,9 @@ chmod +x scripts/build_app.sh
 open "dist/Universal Control KVM.app"
 ```
 
-### Optional: Persistent Code Signing Identity (Recommended)
+### Persistent Code Signing Identity (Automatic / Optional)
 
-By default, `./scripts/build_app.sh` ad-hoc signs (`-`) the `.app` bundle. On macOS, rebuilding with an ad-hoc signature changes the binary's CDHash, which may require re-granting Accessibility permission after each rebuild. To avoid this, pass a self-signed or Apple Development certificate identity:
+`./scripts/build_app.sh` automatically selects an available valid code-signing certificate from your macOS Keychain (preserving Accessibility & Input Monitoring permissions across rebuilds), and falls back to ad-hoc signing (`-`) if none is installed. You can also specify a certificate explicitly:
 
 ```bash
 SIGN_IDENTITY="Your Signing Certificate Name" ./scripts/build_app.sh
@@ -61,9 +61,9 @@ SIGN_IDENTITY="Your Signing Certificate Name" ./scripts/build_app.sh
 
 Global keyboard and mouse interception (`CGEventTap`) requires explicit macOS privacy permissions:
 
-1. Open **Universal Control KVM** from the Menu Bar and click **Open Settings** (or go to **System Settings → Privacy & Security → Accessibility** / **Device Control and Data Access**).
-2. Enable **Universal Control KVM.app** (and **Input Monitoring** if prompted).
-3. Click **Relaunch App** inside the popover if `Tap: OFF` still appears after toggling permission.
+1. Open **Universal Control KVM** from the Menu Bar and click **Accessibility** (and **Input** if needed) or open **System Settings → Privacy & Security → Accessibility** / **Device Control and Data Access**.
+2. Enable **Universal Control KVM.app** in both **Accessibility** and **Input Monitoring** (if listed).
+3. Click **Relaunch** inside the popover if `Tap: OFF` still appears after toggling permission.
 4. Once the bottom status line shows `Tap: ON` and `Cursor: (x, y)` updates as you move your mouse, seamless edge crossing is live.
 
 ---

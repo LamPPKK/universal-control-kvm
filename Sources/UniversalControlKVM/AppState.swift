@@ -131,6 +131,7 @@ public final class AppState: ObservableObject {
     @Published public private(set) var isProbing: Bool = false
     @Published public private(set) var chipInfo: CH9329ChipInfo?
     @Published public private(set) var hasAccessibilityPermission: Bool = false
+    @Published public private(set) var hasInputMonitoringPermission: Bool = false
     @Published public private(set) var isEventTapActive: Bool = false
     @Published public private(set) var debugCursorText: String = "—"
     @Published public var statusMessage: String?
@@ -418,19 +419,25 @@ public final class AppState: ObservableObject {
     }
 
     public func recheckPermissions() {
-        let granted = InputInterceptor.isAccessibilityGranted()
-        hasAccessibilityPermission = granted
+        let axGranted = InputInterceptor.isAccessibilityGranted()
+        let inputGranted = InputInterceptor.isInputMonitoringGranted()
+        hasAccessibilityPermission = axGranted
+        hasInputMonitoringPermission = inputGranted
+
         // Always attempt to start CGEventTap even if AXIsProcessTrusted() lags behind macOS 27 Device Control toggle
         _ = interceptor.start()
         isEventTapActive = interceptor.isRunning
+
         if isEventTapActive {
             if errorMessage?.contains("CGEventTap") == true {
                 errorMessage = nil
             }
-            if granted {
+            if axGranted && inputGranted {
                 permissionTimer?.invalidate()
                 permissionTimer = nil
             }
+        } else {
+            startPermissionPolling()
         }
     }
 
@@ -444,7 +451,8 @@ public final class AppState: ObservableObject {
     }
 
     private func startPermissionPolling() {
-        guard !(hasAccessibilityPermission && isEventTapActive) else { return }
+        guard !(hasAccessibilityPermission && hasInputMonitoringPermission && isEventTapActive) else { return }
+        if permissionTimer?.isValid == true { return }
         permissionTimer?.invalidate()
         permissionTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -579,13 +587,14 @@ public final class AppState: ObservableObject {
     }
 
     public func openAccessibilitySettings() {
-        InputInterceptor.promptAccessibility()
+        InputInterceptor.requestAllPermissions()
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }
     }
 
     public func openInputMonitoringSettings() {
+        _ = CGRequestListenEventAccess()
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
             NSWorkspace.shared.open(url)
         }

@@ -8,7 +8,16 @@ BUNDLE_DIR="${ROOT_DIR}/dist/${APP_NAME}.app"
 CONTENTS_DIR="${BUNDLE_DIR}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
-SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+SIGN_IDENTITY="${SIGN_IDENTITY:-}"
+
+if [[ -z "${SIGN_IDENTITY}" ]]; then
+    AUTO_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk '/^[[:space:]]*[0-9]+\)/ { print $2; exit }' || true)"
+    if [[ -n "${AUTO_IDENTITY}" ]]; then
+        SIGN_IDENTITY="${AUTO_IDENTITY}"
+    else
+        SIGN_IDENTITY="-"
+    fi
+fi
 
 cd "${ROOT_DIR}"
 
@@ -69,7 +78,11 @@ cat > "${CONTENTS_DIR}/Info.plist" <<'EOF'
 EOF
 
 echo "Signing ${BUNDLE_DIR} (identity: ${SIGN_IDENTITY})..."
-codesign --force --deep --sign "${SIGN_IDENTITY}" "${BUNDLE_DIR}"
+if ! codesign --force --deep --sign "${SIGN_IDENTITY}" "${BUNDLE_DIR}"; then
+    echo "Warning: Signing with '${SIGN_IDENTITY}' failed; falling back to ad-hoc signing (-)." >&2
+    codesign --force --deep --sign - "${BUNDLE_DIR}"
+fi
 codesign --verify --verbose "${BUNDLE_DIR}"
+codesign -dr - "${BUNDLE_DIR}" 2>&1 || true
 
 echo "Built app bundle at: ${BUNDLE_DIR}"

@@ -90,18 +90,23 @@ public struct PopoverView: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.orange)
 
-            Text("macOS requires permission to capture global keyboard/mouse input and detect screen-edge crossings.")
+            Text("macOS requires permission to capture global keyboard/mouse input. Enable Universal Control KVM in Settings, then click Relaunch if Tap stays OFF.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: 6) {
-                Button("Open Settings") {
+            HStack(spacing: 5) {
+                Button("Accessibility") {
                     state.openAccessibilitySettings()
                 }
                 .controlSize(.small)
 
-                Button("Relaunch App") {
+                Button("Input") {
+                    state.openInputMonitoringSettings()
+                }
+                .controlSize(.small)
+
+                Button("Relaunch") {
                     state.relaunchApp()
                 }
                 .controlSize(.small)
@@ -422,7 +427,7 @@ public struct PopoverView: View {
 
     private var footerSection: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Tap: \(state.isEventTapActive ? "ON" : "OFF") • AX: \(state.hasAccessibilityPermission ? "YES" : "NO") • Cursor: \(state.debugCursorText)")
+            Text("Tap: \(state.isEventTapActive ? "ON" : "OFF") • AX: \(state.hasAccessibilityPermission ? "YES" : "NO") • Input: \(state.hasInputMonitoringPermission ? "YES" : "NO") • Cursor: \(state.debugCursorText)")
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(state.isEventTapActive ? Color.secondary : Color.orange)
 

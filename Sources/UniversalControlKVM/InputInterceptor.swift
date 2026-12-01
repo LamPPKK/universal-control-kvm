@@ -91,10 +91,24 @@ public final class InputInterceptor {
         AXIsProcessTrusted()
     }
 
+    public static func isInputMonitoringGranted() -> Bool {
+        CGPreflightListenEventAccess()
+    }
+
+    public static func isPostEventGranted() -> Bool {
+        CGPreflightPostEventAccess()
+    }
+
     public static func promptAccessibility() {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         let options = [key: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
+    }
+
+    public static func requestAllPermissions() {
+        promptAccessibility()
+        _ = CGRequestListenEventAccess()
+        _ = CGRequestPostEventAccess()
     }
 
     @discardableResult
