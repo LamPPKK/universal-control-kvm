@@ -291,6 +291,8 @@ public struct PopoverView: View {
                     DisplayArrangementView(
                         macDisplays: state.macDisplays,
                         windowsRect: state.windowsRect,
+                        windowsTopology: state.effectiveWindowsTopology,
+                        isAutoDetected: state.isWindowsTopologyAutoDetected,
                         fullSideCrossing: state.fullSideCrossing,
                         windowsResolution: $state.windowsResolution,
                         dragModel: state.arrangementDragModel,
@@ -636,7 +638,7 @@ public struct PopoverView: View {
                 .foregroundStyle(state.isEventTapActive ? Color.secondary : Color.orange)
 
             HStack {
-                Text("v1.8.0 • Emergency return: ⌃⌥Esc")
+                Text("v1.9.0 • Emergency return: ⌃⌥Esc")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
 

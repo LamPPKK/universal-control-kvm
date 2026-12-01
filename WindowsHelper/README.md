@@ -1,8 +1,9 @@
 # Windows CH9329 HID Clipboard Helper
 
-A single-file, **user-mode** Windows companion tray utility for **Universal Control KVM v1.7.0** that enables **2-way UTF-8 / Vietnamese clipboard synchronization** directly over your **CH340 + CH9329 USB cable**.
+A single-file, **user-mode** Windows companion tray utility for **Universal Control KVM v1.9.0** that enables **2-way UTF-8 / Vietnamese clipboard synchronization** and **automatic multi-monitor topology detection** directly over your **CH340 + CH9329 USB cable**.
 
 - **Zero Admin Rights / Zero `.sys` Kernel Driver:** Uses built-in Windows `hidclass.sys` via `SetupAPI` and `hid.dll`.
+- **Per-Monitor DPI-Aware Display Sync:** Reads true physical pixel bounds across all connected Windows monitors (`Screen.AllScreens` + `SystemInformation.VirtualScreen`) and updates macOS live whenever displays change.
 - **Zero LAN / Wi-Fi Required:** All data travels straight through the USB HID cable — works offline and behind strict corporate VPNs or firewalls.
 - **No Compilation Required:** Pure PowerShell 5.1+ with built-in .NET WinForms & C# P/Invoke.
 

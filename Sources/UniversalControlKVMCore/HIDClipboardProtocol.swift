@@ -5,6 +5,7 @@ public enum HIDFrameType: UInt8, Equatable {
     case helloAck = 0x02
     case clipChunk = 0x10
     case clipAck = 0x11
+    case displayTopology = 0x20
 }
 
 /// Framed binary payload carried inside CH9329 64-byte Custom HID reports (cmd 0x06 / 0x87).
@@ -93,9 +94,22 @@ public enum HIDClipboardCodec {
     public static let maxClipboardBytes = 12_000
 
     public static func encodeText(_ text: String, msgId: UInt8) -> [UCHIDFrame] {
-        let clampedBytes = clampedUTF8Bytes(of: text, maxBytes: maxClipboardBytes)
+        encodePayloadString(text, type: .clipChunk, msgId: msgId, maxBytes: maxClipboardBytes)
+    }
+
+    public static func encodeTopology(_ topology: WindowsDisplayTopology, msgId: UInt8) -> [UCHIDFrame] {
+        encodePayloadString(topology.encodeCompact(), type: .displayTopology, msgId: msgId, maxBytes: maxClipboardBytes)
+    }
+
+    private static func encodePayloadString(
+        _ text: String,
+        type: HIDFrameType,
+        msgId: UInt8,
+        maxBytes: Int
+    ) -> [UCHIDFrame] {
+        let clampedBytes = clampedUTF8Bytes(of: text, maxBytes: maxBytes)
         if clampedBytes.isEmpty {
-            return [UCHIDFrame(type: .clipChunk, msgId: msgId, chunkIndex: 0, chunkCount: 1, payload: [])]
+            return [UCHIDFrame(type: type, msgId: msgId, chunkIndex: 0, chunkCount: 1, payload: [])]
         }
 
         let totalChunks = (clampedBytes.count + maxChunkPayload - 1) / maxChunkPayload
@@ -107,7 +121,7 @@ public enum HIDClipboardCodec {
             let start = index * maxChunkPayload
             let end = min(clampedBytes.count, start + maxChunkPayload)
             frames.append(UCHIDFrame(
-                type: .clipChunk,
+                type: type,
                 msgId: msgId,
                 chunkIndex: UInt8(index),
                 chunkCount: safeTotal,
@@ -147,15 +161,19 @@ public enum HIDBridgeEvent: Equatable {
     case helloAck(info: String)
     case clipboardText(String)
     case clipboardAck(msgId: UInt8)
+    case displayTopology(WindowsDisplayTopology)
 }
 
 /// Incremental parser for CH9329 UART RX byte streams.
-/// Extracts unsolicited Custom HID packets (cmd 0x87) and reassembles multi-chunk clipboard messages.
+/// Extracts unsolicited Custom HID packets (cmd 0x87) and reassembles multi-chunk clipboard and topology messages.
 public final class HIDSerialStreamParser {
     private var rxBuffer: [UInt8] = []
     private var pendingMsgId: UInt8?
     private var pendingChunkCount: UInt8 = 0
     private var pendingChunks: [UInt8: [UInt8]] = [:]
+    private var pendingTopoMsgId: UInt8?
+    private var pendingTopoChunkCount: UInt8 = 0
+    private var pendingTopoChunks: [UInt8: [UInt8]] = [:]
     public private(set) var lastCompletedMsgId: UInt8 = 0
 
     public init() {}
@@ -266,6 +284,36 @@ public final class HIDSerialStreamParser {
                 pendingChunkCount = 0
                 pendingChunks.removeAll()
                 return .clipboardText(String(decoding: assembled, as: UTF8.self))
+            }
+            return nil
+
+        case .displayTopology:
+            guard frame.chunkCount > 0, frame.chunkIndex < frame.chunkCount else {
+                return nil
+            }
+            if pendingTopoMsgId != frame.msgId || pendingTopoChunkCount != frame.chunkCount {
+                pendingTopoMsgId = frame.msgId
+                pendingTopoChunkCount = frame.chunkCount
+                pendingTopoChunks.removeAll()
+            }
+            pendingTopoChunks[frame.chunkIndex] = frame.payload
+
+            if pendingTopoChunks.count == Int(frame.chunkCount) {
+                var assembled: [UInt8] = []
+                for idx in 0..<frame.chunkCount {
+                    if let chunk = pendingTopoChunks[idx] {
+                        assembled.append(contentsOf: chunk)
+                    } else {
+                        return nil
+                    }
+                }
+                pendingTopoMsgId = nil
+                pendingTopoChunkCount = 0
+                pendingTopoChunks.removeAll()
+                let raw = String(decoding: assembled, as: UTF8.self)
+                if let topology = WindowsDisplayTopology.parseCompact(raw) {
+                    return .displayTopology(topology)
+                }
             }
             return nil
         }

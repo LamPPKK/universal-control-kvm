@@ -554,8 +554,74 @@ runTest("testMachineProfilePersistenceAndRoundTrip") {
     expect(decoded[0] == workPC && decoded[1] == gamingPC, "Decoded profiles must preserve all per-machine settings")
 }
 
+runTest("testWindowsTopologyEncodeDecodeAndMultiMonitorStream") {
+    let topology = WindowsDisplayTopology(
+        virtualWidth: 4480,
+        virtualHeight: 1440,
+        monitors: [
+            WindowsMonitorRect(x: 0, y: 360, width: 1920, height: 1080, isPrimary: true),
+            WindowsMonitorRect(x: 1920, y: 0, width: 2560, height: 1440, isPrimary: false)
+        ]
+    )
+    let compact = topology.encodeCompact()
+    expect(WindowsDisplayTopology.parseCompact(compact) == topology, "Compact topology string should round-trip cleanly")
+
+    let frames = HIDClipboardCodec.encodeTopology(topology, msgId: 19)
+    expect(frames.count >= 1 && frames.allSatisfy { $0.type == .displayTopology }, "Topology frames should use 0x20 type")
+
+    let parser = HIDSerialStreamParser()
+    var stream: [UInt8] = []
+    for frame in frames {
+        var padded = frame.encode()
+        if padded.count < 64 {
+            padded.append(contentsOf: [UInt8](repeating: 0x00, count: 64 - padded.count))
+        }
+        stream.append(contentsOf: CH9329Protocol.buildPacket(cmd: CH9329Protocol.cmdReadCustomHID, data: padded))
+    }
+    let events = parser.feed(stream)
+    expect(events == [.displayTopology(topology)], "Parser should emit parsed multi-monitor topology over UC-HID stream")
+}
+
+runTest("testUnevenDualMonitorDeadCornerClamping") {
+    // 1080p left monitor (y: 360..1440) + 1440p right monitor (y: 0..1440) -> virtual 4480x1440
+    let uneven = WindowsResolutionPreset.mixed1080And1440H.defaultTopology
+
+    // Inside dead top-left corner above 1080p monitor (px ~ 448, py ~ 72)
+    let clamped = uneven.clampNormalizedPoint(winX: 0.1, winY: 0.05)
+    let clampedPx = clamped.winX * Double(uneven.virtualWidth)
+    let clampedPy = clamped.winY * Double(uneven.virtualHeight)
+    expect(abs(clampedPx - 448.0) < 2.0 && abs(clampedPy - 360.0) < 2.0, "Dead top-left corner should clamp down onto top edge of left 1080p monitor")
+
+    // Inside valid region on right 1440p monitor (px ~ 3136, py ~ 144)
+    let inside = uneven.clampNormalizedPoint(winX: 0.7, winY: 0.1)
+    expect(abs(inside.winX - 0.7) < 0.0001 && abs(inside.winY - 0.1) < 0.0001, "Valid monitor coordinates should stay untouched")
+}
+
+runTest("testDualWindowsPresetCrossingAspectRatio") {
+    let mac = ScreenRect(minX: 0, minY: 0, width: 1680, height: 1050, isMain: true)
+    let dualPreset = WindowsResolutionPreset.dual1080H
+    let winCluster = EdgeNavigator.presetWindowsRect(
+        edge: .right,
+        winWidth: dualPreset.width,
+        winHeight: dualPreset.height,
+        macDisplays: [mac]
+    )
+    expect(winCluster.width == 3840 && winCluster.height == 1080, "Dual 1080p cluster should span 3840x1080")
+
+    let res = EdgeNavigator.advanceWindowsCursorInLayout(
+        winX: 0.2,
+        winY: 0.5,
+        adjDx: 384.0,
+        adjDy: 0.0,
+        windowsRect: winCluster,
+        macDisplays: [mac],
+        fullSide: true
+    )
+    expect(abs(res.winX - 0.3) < 0.001, "Moving 384 px across 3840-wide dual Windows cluster should advance winX by exact 0.1 (1:1 horizontal speed)")
+}
+
 if failureCount > 0 {
     fputs("Total failures: \(failureCount)\n", stderr)
     exit(1)
 }
-print("All 23 tests passed.")
+print("All 26 tests passed.")

@@ -1,6 +1,6 @@
 # Architecture & Protocol Guide
 
-This document describes the internal architecture, threading model, serial hardware protocol, `UC-HID` clipboard framing, and multi-display geometry of **Universal Control KVM v1.8.0**.
+This document describes the internal architecture, threading model, serial hardware protocol, `UC-HID` framing, and multi-display geometry of **Universal Control KVM v1.9.0**.
 
 ---
 
@@ -143,10 +143,12 @@ To reliably pass variable-length UTF-8 text inside CH9329's 64-byte Custom HID r
 ```
 
 - **Frame Types (`HIDFrameType`):**
-  - `0x01` (`hello`): Announces presence + metadata (e.g. `"mac-1.7"` or `"win-1920x1080"`).
+  - `0x01` (`hello`): Announces presence + metadata (e.g. `"mac-1.7"` or `"win-2m-3840x1080"`).
   - `0x02` (`helloAck`): Confirms live 2-way link without needing manual configuration.
   - `0x10` (`clipChunk`): Carries one UTF-8 slice (capped at **12,000 bytes** on UTF-8 scalar boundaries so multi-byte Vietnamese/emoji sequences are never split mid-character).
   - `0x11` (`clipAck`): Confirms receipt of reassembled clipboard `msgId`.
+  - `0x20` (`displayTopology`): Pushes normalized compact Windows monitor geometry (`"<vW>x<vH>|<x>,<y>,<w>,<h>,<isPrimary>;..."`) using separate reassembly buffers (`pendingTopo*`) so multi-monitor updates never interfere with clipboard transfers.
+  - **Dead-Corner Clamping (`WindowsDisplayTopology.clampNormalizedPoint`):** On uneven dual-monitor Windows setups (e.g., `1080p + 1440p`), points falling inside empty corners of the bounding rectangle clamp cleanly onto the nearest physical monitor edge.
 - **Padding & Noise Resilience:**
   - USB HID reports on CH9329 and Windows are fixed-size (64-byte report / 65-byte Windows buffer with leading Report ID `0x00`). `UCHIDFrame.decode(_:)` reads `payloadLen` bytes cleanly and ignores trailing zero padding.
   - `HIDSerialStreamParser` recovers across partial `read()` splits, ignores regular `0x81..0x88` ACKs and line noise, and reassembles chunks by `(msgId, chunkCount)`.
@@ -188,12 +190,12 @@ All coordinates operate in CoreGraphics top-left Y-down space (`CGDisplayBounds`
 
 ## Unit Test Coverage (`UniversalControlKVMTestRunner`)
 
-Run all 23 standalone tests via `swift run UniversalControlKVMTestRunner`:
+Run all 26 standalone tests via `swift run UniversalControlKVMTestRunner`:
 
 | Group | Tests Included |
 | :--- | :--- |
 | **CH9329 Protocol & Config** | `testKeyboardPacketChecksumAndPadding`, `testKeyboardPacketTruncatesMoreThanSixKeys`, `testRelativeMousePacketNegativeDeltaClamping`, `testAbsoluteMousePacketScalingAndDirectClamping`, `testParseGetInfoResponseValidAndInvalid`, `testCustomHIDPacketEncoding`, `testParseParaCfgResponse` |
-| **`UC-HID` Clipboard Framing** | `testUCHIDClipboardFragmentationAndReassembly`, `testUCHIDHelloAndBadChecksumRejection` |
+| **`UC-HID` Clipboard & Topology** | `testUCHIDClipboardFragmentationAndReassembly`, `testUCHIDHelloAndBadChecksumRejection`, `testWindowsTopologyEncodeDecodeAndMultiMonitorStream` |
 | **Keymap & PowerShell Sync** | `testKeyMapBasics`, `testASCIIKeystrokeMapping`, `testIsPureASCII`, `testBuildWindowsSetClipboardCommandBase64` |
 | **Scroll & Machine Profiles** | `testSeparateTrackpadAndMouseScrollDirection`, `testMachineProfilePersistenceAndRoundTrip` |
-| **Display Geometry & Acceleration** | `testStackedTwoMacDisplaysWithWindowsBesideTopDisplay`, `testWindowsSpanningTwoStackedMacDisplaysAndSharedSeams`, `testPointerAccelerationCurve`, `testFastFlickCrossingAndOvershootCarryover`, `testInstantTouchWithClampedZeroDelta`, `testSteppedTwoMonitorsBothCrossAndReturn`, `testFullSideCrossingAcrossBothStackedMacMonitors`, `testSyncWithMacOSPointerSpeed` |
+| **Display Geometry & Acceleration** | `testStackedTwoMacDisplaysWithWindowsBesideTopDisplay`, `testWindowsSpanningTwoStackedMacDisplaysAndSharedSeams`, `testPointerAccelerationCurve`, `testFastFlickCrossingAndOvershootCarryover`, `testInstantTouchWithClampedZeroDelta`, `testSteppedTwoMonitorsBothCrossAndReturn`, `testFullSideCrossingAcrossBothStackedMacMonitors`, `testSyncWithMacOSPointerSpeed`, `testUnevenDualMonitorDeadCornerClamping`, `testDualWindowsPresetCrossingAspectRatio` |

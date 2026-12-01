@@ -285,6 +285,7 @@ public final class CH9329Controller {
     public var onTypingStateChanged: ((Bool) -> Void)?
     public var onHIDHelperDetected: ((String) -> Void)?
     public var onHIDClipboardReceived: ((String) -> Void)?
+    public var onHIDDisplayTopologyReceived: ((WindowsDisplayTopology) -> Void)?
 
     public init() {}
 
@@ -806,6 +807,8 @@ public final class CH9329Controller {
                     case .clipboardText(let text):
                         self.sendHIDClipboardAck(msgId: completedMsgId)
                         self.onHIDClipboardReceived?(text)
+                    case .displayTopology(let topo):
+                        self.onHIDDisplayTopologyReceived?(topo)
                     case .clipboardAck:
                         break
                     }

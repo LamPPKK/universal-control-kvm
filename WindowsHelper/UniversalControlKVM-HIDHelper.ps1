@@ -25,6 +25,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
 namespace UniversalControlKVMHelper
@@ -198,6 +199,12 @@ namespace UniversalControlKVMHelper
 
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetProcessDPIAware();
     }
 
     internal sealed class HidDeviceEndpoint : IDisposable
@@ -447,7 +454,8 @@ namespace UniversalControlKVMHelper
         Hello = 0x01,
         HelloAck = 0x02,
         ClipChunk = 0x10,
-        ClipAck = 0x11
+        ClipAck = 0x11,
+        DisplayTopology = 0x20
     }
 
     internal sealed class UCHIDFrame
@@ -588,6 +596,7 @@ namespace UniversalControlKVMHelper
 
             statusMenuItem = new ToolStripMenuItem("Searching for CH9329 Custom HID...") { Enabled = false };
             var pingItem = new ToolStripMenuItem("Ping Mac over CH9329 HID", null, delegate { SendHello(false); });
+            var syncMonitorsItem = new ToolStripMenuItem("Sync Monitors to Mac", null, delegate { SendDisplayTopology(); });
             var reconnectItem = new ToolStripMenuItem("Reconnect HID Device", null, delegate { ForceReconnect(); });
             var exitItem = new ToolStripMenuItem("Exit", null, delegate { ExitApp(); });
 
@@ -595,6 +604,7 @@ namespace UniversalControlKVMHelper
             menu.Items.Add(statusMenuItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(pingItem);
+            menu.Items.Add(syncMonitorsItem);
             menu.Items.Add(reconnectItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(exitItem);
@@ -609,11 +619,23 @@ namespace UniversalControlKVMHelper
 
             watcher = new ClipboardWatcherWindow();
             watcher.ClipboardUpdated += OnWindowsClipboardChanged;
+            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
             var ioThread = new Thread(HidReaderLoop) { IsBackground = true, Name = "CH9329-HID-Reader" };
             var txThread = new Thread(HidSenderLoop) { IsBackground = true, Name = "CH9329-HID-Sender" };
             ioThread.Start();
             txThread.Start();
+        }
+
+        public static void EnablePerMonitorDpiAwareness()
+        {
+            try
+            {
+                // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+                if (Native.SetProcessDpiAwarenessContext(new IntPtr(-4))) return;
+            }
+            catch {}
+            try { Native.SetProcessDPIAware(); } catch {}
         }
 
         private void Log(string msg)
@@ -644,14 +666,74 @@ namespace UniversalControlKVMHelper
             UpdateStatus("Reconnecting CH9329 Custom HID...");
         }
 
+        private void OnDisplaySettingsChanged(object sender, EventArgs e)
+        {
+            Log("Display settings changed -> syncing monitor topology to Mac");
+            SendDisplayTopology();
+        }
+
+        private string BuildDisplayTopologyString()
+        {
+            var v = SystemInformation.VirtualScreen;
+            var screens = Screen.AllScreens;
+            if (screens == null || screens.Length == 0 || v.Width <= 0 || v.Height <= 0)
+            {
+                return string.Format("1920x1080|0,0,1920,1080,1");
+            }
+            var parts = new List<string>(screens.Length);
+            foreach (var s in screens)
+            {
+                int nx = s.Bounds.X - v.X;
+                int ny = s.Bounds.Y - v.Y;
+                parts.Add(string.Format("{0},{1},{2},{3},{4}",
+                    nx, ny, s.Bounds.Width, s.Bounds.Height, s.Primary ? 1 : 0));
+            }
+            return string.Format("{0}x{1}|{2}", v.Width, v.Height, string.Join(";", parts));
+        }
+
+        private void SendDisplayTopology()
+        {
+            HidDeviceEndpoint ep;
+            lock (endpointLock) { ep = endpoint; }
+            if (ep == null) return;
+
+            string compact = BuildDisplayTopologyString();
+            byte[] utf8 = Encoding.UTF8.GetBytes(compact);
+            int total = Math.Max(1, (utf8.Length + UCHIDFrame.MaxPayloadLength - 1) / UCHIDFrame.MaxPayloadLength);
+            byte safeTotal = (byte)Math.Min(255, total);
+            byte msgId = nextMsgId;
+            nextMsgId = (nextMsgId == 255) ? (byte)1 : (byte)(nextMsgId + 1);
+
+            Log("Sending display topology -> Mac: " + compact);
+            for (int i = 0; i < safeTotal && !stopping; i++)
+            {
+                int start = i * UCHIDFrame.MaxPayloadLength;
+                int len = Math.Min(UCHIDFrame.MaxPayloadLength, utf8.Length - start);
+                byte[] part = new byte[len];
+                if (len > 0) Buffer.BlockCopy(utf8, start, part, 0, len);
+
+                var frame = new UCHIDFrame
+                {
+                    Type = FrameType.DisplayTopology,
+                    MsgId = msgId,
+                    ChunkIndex = (byte)i,
+                    ChunkCount = safeTotal,
+                    Payload = part
+                };
+                if (!ep.WritePayload(frame.Encode())) break;
+                if (i + 1 < safeTotal) Thread.Sleep(80);
+            }
+        }
+
         private void SendHello(bool ack)
         {
             HidDeviceEndpoint ep;
             lock (endpointLock) { ep = endpoint; }
             if (ep == null) return;
 
-            var bounds = Screen.PrimaryScreen.Bounds;
-            string info = string.Format("win-{0}x{1}", bounds.Width, bounds.Height);
+            var v = SystemInformation.VirtualScreen;
+            int count = Screen.AllScreens != null ? Screen.AllScreens.Length : 1;
+            string info = string.Format("win-{0}m-{1}x{2}", count, v.Width, v.Height);
             byte[] payload = Encoding.UTF8.GetBytes(info);
             var frame = new UCHIDFrame
             {
@@ -681,6 +763,8 @@ namespace UniversalControlKVMHelper
                         UpdateStatus("CH9329 Custom HID open (waiting Mac)");
                         Log("Opened Custom HID: " + current.DevicePath);
                         SendHello(false);
+                        Thread.Sleep(60);
+                        SendDisplayTopology();
                     }
                     else
                     {
@@ -716,11 +800,14 @@ namespace UniversalControlKVMHelper
                     macSeen = true;
                     UpdateStatus("2-Way CH9329 HID Connected");
                     SendHello(true);
+                    Thread.Sleep(60);
+                    SendDisplayTopology();
                     break;
 
                 case FrameType.HelloAck:
                     macSeen = true;
                     UpdateStatus("2-Way CH9329 HID Connected");
+                    SendDisplayTopology();
                     break;
 
                 case FrameType.ClipAck:
@@ -888,6 +975,7 @@ namespace UniversalControlKVMHelper
         {
             stopping = true;
             sendSignal.Set();
+            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             watcher.Dispose();
             lock (endpointLock)
             {
@@ -913,6 +1001,7 @@ if (-not $createdNew) {
 }
 
 try {
+    [UniversalControlKVMHelper.BridgeApplication]::EnablePerMonitorDpiAwareness()
     $app = New-Object UniversalControlKVMHelper.BridgeApplication([uint16]$Vid, [uint16]$Pid, [bool]$VerboseLog)
     [System.Windows.Forms.Application]::Run($app)
 } finally {

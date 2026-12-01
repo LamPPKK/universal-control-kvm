@@ -9,7 +9,7 @@
 [![Platform](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Swift](https://img.shields.io/badge/Swift-5.9-F05138?logo=swift&logoColor=white)](https://swift.org/)
 [![Hardware](https://img.shields.io/badge/Hardware-CH340%20%2B%20CH9329-0EA5E9)](#hardware-requirements--wiring)
-[![Version](https://img.shields.io/badge/Version-1.8.0-22C55E)](https://github.com/LamPPKK/universal-control-kvm)
+[![Version](https://img.shields.io/badge/Version-1.9.0-22C55E)](https://github.com/LamPPKK/universal-control-kvm)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 [Features](#features) • [Comparison](#why-universal-control-kvm) • [Hardware](#hardware-requirements--wiring) • [Build & Run](#build-code-signing--launch) • [Permissions](#macos-permissions-setup) • [Clipboard Sync](#usage--clipboard-sync-guide) • [Shortcuts](#keyboard-shortcuts--controls) • [Troubleshooting](#troubleshooting--faq) • [Architecture](docs/ARCHITECTURE.md) • [Rust Roadmap](docs/ROADMAP_RUST.md)
@@ -40,7 +40,8 @@ To Windows, the cable appears as a genuine **plug-and-play USB composite Keyboar
 ## Features
 
 ### Seamless Multi-Display Universal Control
-- **Interactive Display Arrangement Canvas:** Automatically reads all connected macOS displays (`CGDisplayBounds`) with their true coordinates and resolutions. Drag and snap the virtual `Windows` screen to any edge of any Mac display — including stepped multi-monitor stacks (`fullSideCrossing`).
+- **Interactive Display Arrangement Canvas:** Automatically reads all connected macOS displays (`CGDisplayBounds`) with their true coordinates and resolutions. Drag and snap the virtual `Windows` screen — or multi-monitor **Windows clusters** (`Win 1`, `Win 2`, …) — to any edge of any Mac display, including stepped multi-monitor stacks (`fullSideCrossing`).
+- **Windows Multi-Monitor Auto-Detection & Presets:** When [WindowsHelper/UniversalControlKVM-HIDHelper.ps1](WindowsHelper/UniversalControlKVM-HIDHelper.ps1) is active, it detects all physical Windows monitors (`Screen.AllScreens`, Per-Monitor DPI-Aware) and syncs the exact multi-monitor layout over CH9329 Custom HID (`0x20`), preventing horizontal speed stretching and L-corner dead zones. Built-in dual-monitor presets (`Dual 1080p`, `Dual 1080p Stacked`, `Dual 1440p`, `1080p + 1440p`) are also available without installing anything on Windows.
 - **Glowing Crossing Edge Indicator:** Highlights the exact shared border in cyan and renders progressive edge-push feedback when an optional resistance threshold is enabled.
 - **Fast-Flick Overshoot Carryover:** Overshoot velocity across the seam translates directly into initial cursor travel on the target display for natural Continuity-like motion.
 
@@ -190,9 +191,10 @@ When the Windows helper is not running:
 </details>
 
 <details>
-<summary><strong>Mouse cursor jumps or misses Windows screen corners in Universal mode</strong></summary>
+<summary><strong>Mouse cursor jumps or misses Windows screen corners (or feels stretched on 2 Windows monitors)</strong></summary>
 
-Set the **Windows resolution** dropdown in **Display Arrangement & Universal Control** to match your actual Windows desktop resolution (or disable Windows display scaling mismatches / use `Relative (Games / 3D)` mode for FPS camera lock apps).
+1. If you use **2 or more monitors on Windows**, either run [WindowsHelper/Start-HIDHelper.bat](WindowsHelper/Start-HIDHelper.bat) for **automatic physical monitor detection** (rendered as `Win 1`, `Win 2` in Display Arrangement), or select a matching dual-monitor preset such as **Dual 1080p (3840×1080)** or **1080p + 1440p (4480×1440)** in the resolution dropdown.
+2. For single-monitor setups, match the Windows resolution preset to your desktop resolution (or use `Relative (Games / 3D)` mode for FPS camera-lock apps).
 
 </details>
 

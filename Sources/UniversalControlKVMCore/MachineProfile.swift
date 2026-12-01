@@ -37,6 +37,7 @@ public struct MachineProfile: Codable, Equatable, Identifiable {
     public var showModeHUD: Bool
     public var fullSideCrossing: Bool
     public var smartClipboardPaste: Bool
+    public var windowsTopology: WindowsDisplayTopology?
 
     public init(
         id: String = UUID().uuidString,
@@ -60,7 +61,8 @@ public struct MachineProfile: Codable, Equatable, Identifiable {
         edgePushThreshold: Double = 0.0,
         showModeHUD: Bool = false,
         fullSideCrossing: Bool = true,
-        smartClipboardPaste: Bool = true
+        smartClipboardPaste: Bool = true,
+        windowsTopology: WindowsDisplayTopology? = nil
     ) {
         self.id = id
         self.name = name
@@ -84,6 +86,7 @@ public struct MachineProfile: Codable, Equatable, Identifiable {
         self.showModeHUD = showModeHUD
         self.fullSideCrossing = fullSideCrossing
         self.smartClipboardPaste = smartClipboardPaste
+        self.windowsTopology = windowsTopology
     }
 }
 

@@ -5,6 +5,8 @@ import UniversalControlKVMCore
 public struct DisplayArrangementView: View {
     public let macDisplays: [ScreenRect]
     public let windowsRect: ScreenRect
+    public let windowsTopology: WindowsDisplayTopology
+    public let isAutoDetected: Bool
     public let fullSideCrossing: Bool
     @Binding public var windowsResolution: WindowsResolutionPreset
     @ObservedObject public var dragModel: ArrangementDragModel
@@ -14,6 +16,8 @@ public struct DisplayArrangementView: View {
     public init(
         macDisplays: [ScreenRect],
         windowsRect: ScreenRect,
+        windowsTopology: WindowsDisplayTopology,
+        isAutoDetected: Bool,
         fullSideCrossing: Bool,
         windowsResolution: Binding<WindowsResolutionPreset>,
         dragModel: ArrangementDragModel,
@@ -22,6 +26,8 @@ public struct DisplayArrangementView: View {
     ) {
         self.macDisplays = macDisplays
         self.windowsRect = windowsRect
+        self.windowsTopology = windowsTopology
+        self.isAutoDetected = isAutoDetected
         self.fullSideCrossing = fullSideCrossing
         self._windowsResolution = windowsResolution
         self.dragModel = dragModel
@@ -56,9 +62,9 @@ public struct DisplayArrangementView: View {
                             .position(x: rect.midX, y: rect.midY)
                     }
 
-                    // Draggable Windows Display
+                    // Draggable Windows Display Cluster
                     let winFrame = layout.mapRect(activeWinRect)
-                    windowsDisplayCard(rect: activeWinRect, size: winFrame.size, isDragging: dragModel.livePreviewRect != nil)
+                    windowsDisplayCluster(rect: activeWinRect, size: winFrame.size, isDragging: dragModel.livePreviewRect != nil)
                         .position(x: winFrame.midX, y: winFrame.midY)
                         .gesture(
                             DragGesture(minimumDistance: 1)
@@ -115,8 +121,14 @@ public struct DisplayArrangementView: View {
                 }
                 .labelsHidden()
                 .controlSize(.small)
-                .frame(width: 108)
-                .help("Relative display size for Windows")
+                .frame(width: 168)
+                .help("Relative display size / multi-monitor layout for Windows")
+            }
+
+            if isAutoDetected {
+                Text("Auto-detected \(windowsTopology.monitors.count) Windows screen(s) (\(windowsTopology.virtualWidth)×\(windowsTopology.virtualHeight))")
+                    .font(.caption2)
+                    .foregroundStyle(.green)
             }
         }
     }
@@ -171,10 +183,58 @@ public struct DisplayArrangementView: View {
         .frame(width: max(18, size.width), height: max(16, size.height))
     }
 
-    private func windowsDisplayCard(rect: ScreenRect, size: CGSize, isDragging: Bool) -> some View {
-        let resText = "\(Int(rect.width))×\(Int(rect.height))"
+    private func windowsDisplayCluster(rect: ScreenRect, size: CGSize, isDragging: Bool) -> some View {
+        let clusterW = max(22.0, size.width)
+        let clusterH = max(18.0, size.height)
+        let mons = windowsTopology.monitors
 
-        return ZStack {
+        if mons.count <= 1 {
+            return AnyView(
+                windowsSingleCard(
+                    title: "Windows",
+                    resText: "\(Int(rect.width))×\(Int(rect.height))",
+                    isPrimary: true,
+                    showDragHint: true,
+                    size: CGSize(width: clusterW, height: clusterH),
+                    isDragging: isDragging
+                )
+            )
+        }
+
+        let scaleX = clusterW / Double(max(1, windowsTopology.virtualWidth))
+        let scaleY = clusterH / Double(max(1, windowsTopology.virtualHeight))
+
+        return AnyView(
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(mons.enumerated()), id: \.offset) { idx, mon in
+                    let mw = max(16.0, Double(mon.width) * scaleX)
+                    let mh = max(14.0, Double(mon.height) * scaleY)
+                    let mx = Double(mon.x) * scaleX
+                    let my = Double(mon.y) * scaleY
+                    windowsSingleCard(
+                        title: "Win \(idx + 1)",
+                        resText: "\(mon.width)×\(mon.height)",
+                        isPrimary: mon.isPrimary,
+                        showDragHint: false,
+                        size: CGSize(width: mw, height: mh),
+                        isDragging: isDragging
+                    )
+                    .position(x: mx + mw / 2.0, y: my + mh / 2.0)
+                }
+            }
+            .frame(width: clusterW, height: clusterH)
+        )
+    }
+
+    private func windowsSingleCard(
+        title: String,
+        resText: String,
+        isPrimary: Bool,
+        showDragHint: Bool,
+        size: CGSize,
+        isDragging: Bool
+    ) -> some View {
+        ZStack(alignment: .top) {
             RoundedRectangle(cornerRadius: 5)
                 .fill(
                     LinearGradient(
@@ -191,28 +251,40 @@ public struct DisplayArrangementView: View {
                         .strokeBorder(Color.cyan.opacity(isDragging ? 1.0 : 0.85), lineWidth: isDragging ? 2 : 1.5)
                 )
 
+            if isPrimary && size.height >= 24 {
+                Rectangle()
+                    .fill(Color.cyan.opacity(0.85))
+                    .frame(height: 3)
+                    .clipShape(RoundedRectangle(cornerRadius: 2))
+                    .padding(.horizontal, 4)
+                    .padding(.top, 2)
+            }
+
             VStack(spacing: 1) {
+                Spacer(minLength: 0)
                 HStack(spacing: 3) {
                     Image(systemName: "desktopcomputer")
-                        .font(.system(size: 9.5, weight: .semibold))
-                    Text("Windows")
-                        .font(.system(size: size.height < 42 ? 9 : 10.5, weight: .bold))
+                        .font(.system(size: size.height < 42 ? 8 : 9.5, weight: .semibold))
+                    Text(title)
+                        .font(.system(size: size.height < 42 ? 8.5 : 10, weight: .bold))
                 }
-                if size.height >= 40 && size.width >= 56 {
+                if size.height >= 38 && size.width >= 52 {
                     Text(resText)
-                        .font(.system(size: 8.5, design: .monospaced))
+                        .font(.system(size: 8, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.88))
+                        .lineLimit(1)
                 }
-                if size.height >= 56 && size.width >= 76 {
+                if showDragHint && size.height >= 56 && size.width >= 76 {
                     Text("Drag to position")
                         .font(.system(size: 8))
                         .foregroundStyle(.white.opacity(0.7))
                 }
+                Spacer(minLength: 0)
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 3)
         }
-        .frame(width: max(22, size.width), height: max(18, size.height))
+        .frame(width: size.width, height: size.height)
         .shadow(color: Color.accentColor.opacity(isDragging ? 0.5 : 0.25), radius: isDragging ? 8 : 4)
     }
 

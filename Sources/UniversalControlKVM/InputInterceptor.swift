@@ -48,6 +48,7 @@ public final class InputInterceptor {
     public var fullSideCrossing: Bool = true
     public var cachedMacDisplays: [ScreenRect] = []
     public var windowsRect: ScreenRect = ScreenRect(minX: 1440, minY: 0, width: 1920, height: 1080, name: "Windows")
+    public var windowsTopology: WindowsDisplayTopology?
     public var mouseMode: MouseTrackingMode = .universalAbsolute {
         didSet { controller.mouseMode = mouseMode }
     }
@@ -227,6 +228,11 @@ public final class InputInterceptor {
             if let coords = coords {
                 winX = coords.0
                 winY = coords.1
+            }
+            if let topo = windowsTopology {
+                let clamped = topo.clampNormalizedPoint(winX: winX, winY: winY)
+                winX = clamped.winX
+                winY = clamped.winY
             }
             controller.mouseMoveAbsolute(normX: winX, normY: winY)
         }
@@ -453,6 +459,11 @@ public final class InputInterceptor {
                     )
                     winX = result.winX
                     winY = result.winY
+                    if result.returnPushDelta == 0, let topo = windowsTopology {
+                        let clamped = topo.clampNormalizedPoint(winX: winX, winY: winY)
+                        winX = clamped.winX
+                        winY = clamped.winY
+                    }
                     controller.mouseMoveAbsolute(normX: winX, normY: winY)
 
                     if universalControlEnabled,

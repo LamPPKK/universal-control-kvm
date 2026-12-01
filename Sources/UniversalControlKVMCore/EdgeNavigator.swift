@@ -41,9 +41,129 @@ public enum MouseTrackingMode: String, CaseIterable, Identifiable {
     }
 }
 
+public struct WindowsMonitorRect: Codable, Equatable {
+    public let x: Int
+    public let y: Int
+    public let width: Int
+    public let height: Int
+    public let isPrimary: Bool
+
+    public var maxX: Int { x + width }
+    public var maxY: Int { y + height }
+
+    public init(x: Int, y: Int, width: Int, height: Int, isPrimary: Bool) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.isPrimary = isPrimary
+    }
+}
+
+public struct WindowsDisplayTopology: Codable, Equatable {
+    public let virtualWidth: Int
+    public let virtualHeight: Int
+    public let monitors: [WindowsMonitorRect]
+
+    public init(virtualWidth: Int, virtualHeight: Int, monitors: [WindowsMonitorRect]) {
+        self.virtualWidth = max(1, virtualWidth)
+        self.virtualHeight = max(1, virtualHeight)
+        self.monitors = monitors
+    }
+
+    public func encodeCompact() -> String {
+        let monPart = monitors.map { mon in
+            "\(mon.x),\(mon.y),\(mon.width),\(mon.height),\(mon.isPrimary ? 1 : 0)"
+        }.joined(separator: ";")
+        return "\(virtualWidth)x\(virtualHeight)|\(monPart)"
+    }
+
+    public static func parseCompact(_ raw: String) -> WindowsDisplayTopology? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = trimmed.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+
+        let dims = parts[0].split(separator: "x", maxSplits: 1)
+        guard dims.count == 2,
+              let vW = Int(dims[0]),
+              let vH = Int(dims[1]),
+              vW > 0,
+              vH > 0 else {
+            return nil
+        }
+
+        let monitorTokens = parts[1].split(separator: ";", omittingEmptySubsequences: true)
+        var parsedMonitors: [WindowsMonitorRect] = []
+        for token in monitorTokens {
+            let fields = token.split(separator: ",")
+            guard fields.count >= 4,
+                  let x = Int(fields[0]),
+                  let y = Int(fields[1]),
+                  let w = Int(fields[2]),
+                  let h = Int(fields[3]),
+                  w > 0,
+                  h > 0 else {
+                return nil
+            }
+            let isPrimary = (fields.count >= 5 && fields[4] == "1")
+            parsedMonitors.append(WindowsMonitorRect(x: x, y: y, width: w, height: h, isPrimary: isPrimary))
+        }
+
+        guard !parsedMonitors.isEmpty else { return nil }
+        return WindowsDisplayTopology(virtualWidth: vW, virtualHeight: vH, monitors: parsedMonitors)
+    }
+
+    /// Ensures normalized `(winX, winY)` falls inside one of Windows's physical monitors
+    /// rather than getting trapped in dead L-shaped virtual-screen corners on uneven setups.
+    public func clampNormalizedPoint(winX: Double, winY: Double) -> (winX: Double, winY: Double) {
+        let nx = EdgeNavigator.clamp(winX)
+        let ny = EdgeNavigator.clamp(winY)
+        guard virtualWidth > 0, virtualHeight > 0, !monitors.isEmpty else {
+            return (nx, ny)
+        }
+
+        let px = nx * Double(virtualWidth)
+        let py = ny * Double(virtualHeight)
+
+        for mon in monitors {
+            if px >= Double(mon.x) && px <= Double(mon.maxX) &&
+               py >= Double(mon.y) && py <= Double(mon.maxY) {
+                return (nx, ny)
+            }
+        }
+
+        var bestX = px
+        var bestY = py
+        var bestDistSq = Double.infinity
+
+        for mon in monitors {
+            let cx = Swift.max(Double(mon.x), Swift.min(Double(mon.maxX), px))
+            let cy = Swift.max(Double(mon.y), Swift.min(Double(mon.maxY), py))
+            let dx = cx - px
+            let dy = cy - py
+            let distSq = dx * dx + dy * dy
+            if distSq < bestDistSq {
+                bestDistSq = distSq
+                bestX = cx
+                bestY = cy
+            }
+        }
+
+        return (
+            EdgeNavigator.clamp(bestX / Double(virtualWidth)),
+            EdgeNavigator.clamp(bestY / Double(virtualHeight))
+        )
+    }
+}
+
 public enum WindowsResolutionPreset: String, CaseIterable, Identifiable {
     case hd1080
     case qhd1440
+    case uhd4k
+    case dual1080H
+    case dual1080V
+    case dual1440H
+    case mixed1080And1440H
     case hd900
     case wxga
 
@@ -53,28 +173,63 @@ public enum WindowsResolutionPreset: String, CaseIterable, Identifiable {
         switch self {
         case .hd1080: return "1920×1080"
         case .qhd1440: return "2560×1440"
+        case .uhd4k: return "3840×2160 (4K)"
+        case .dual1080H: return "Dual 1080p (3840×1080)"
+        case .dual1080V: return "Dual 1080p Stacked (1920×2160)"
+        case .dual1440H: return "Dual 1440p (5120×1440)"
+        case .mixed1080And1440H: return "1080p + 1440p (4480×1440)"
         case .hd900: return "1600×900"
         case .wxga: return "1440×900"
         }
     }
 
-    public var width: Double {
+    public var defaultTopology: WindowsDisplayTopology {
         switch self {
-        case .hd1080: return 1920
-        case .qhd1440: return 2560
-        case .hd900: return 1600
-        case .wxga: return 1440
+        case .hd1080:
+            return WindowsDisplayTopology(virtualWidth: 1920, virtualHeight: 1080, monitors: [
+                WindowsMonitorRect(x: 0, y: 0, width: 1920, height: 1080, isPrimary: true)
+            ])
+        case .qhd1440:
+            return WindowsDisplayTopology(virtualWidth: 2560, virtualHeight: 1440, monitors: [
+                WindowsMonitorRect(x: 0, y: 0, width: 2560, height: 1440, isPrimary: true)
+            ])
+        case .uhd4k:
+            return WindowsDisplayTopology(virtualWidth: 3840, virtualHeight: 2160, monitors: [
+                WindowsMonitorRect(x: 0, y: 0, width: 3840, height: 2160, isPrimary: true)
+            ])
+        case .dual1080H:
+            return WindowsDisplayTopology(virtualWidth: 3840, virtualHeight: 1080, monitors: [
+                WindowsMonitorRect(x: 0, y: 0, width: 1920, height: 1080, isPrimary: true),
+                WindowsMonitorRect(x: 1920, y: 0, width: 1920, height: 1080, isPrimary: false)
+            ])
+        case .dual1080V:
+            return WindowsDisplayTopology(virtualWidth: 1920, virtualHeight: 2160, monitors: [
+                WindowsMonitorRect(x: 0, y: 0, width: 1920, height: 1080, isPrimary: true),
+                WindowsMonitorRect(x: 0, y: 1080, width: 1920, height: 1080, isPrimary: false)
+            ])
+        case .dual1440H:
+            return WindowsDisplayTopology(virtualWidth: 5120, virtualHeight: 1440, monitors: [
+                WindowsMonitorRect(x: 0, y: 0, width: 2560, height: 1440, isPrimary: true),
+                WindowsMonitorRect(x: 2560, y: 0, width: 2560, height: 1440, isPrimary: false)
+            ])
+        case .mixed1080And1440H:
+            return WindowsDisplayTopology(virtualWidth: 4480, virtualHeight: 1440, monitors: [
+                WindowsMonitorRect(x: 0, y: 360, width: 1920, height: 1080, isPrimary: true),
+                WindowsMonitorRect(x: 1920, y: 0, width: 2560, height: 1440, isPrimary: false)
+            ])
+        case .hd900:
+            return WindowsDisplayTopology(virtualWidth: 1600, virtualHeight: 900, monitors: [
+                WindowsMonitorRect(x: 0, y: 0, width: 1600, height: 900, isPrimary: true)
+            ])
+        case .wxga:
+            return WindowsDisplayTopology(virtualWidth: 1440, virtualHeight: 900, monitors: [
+                WindowsMonitorRect(x: 0, y: 0, width: 1440, height: 900, isPrimary: true)
+            ])
         }
     }
 
-    public var height: Double {
-        switch self {
-        case .hd1080: return 1080
-        case .qhd1440: return 1440
-        case .hd900: return 900
-        case .wxga: return 900
-        }
-    }
+    public var width: Double { Double(defaultTopology.virtualWidth) }
+    public var height: Double { Double(defaultTopology.virtualHeight) }
 }
 
 public struct ScreenRect: Equatable {

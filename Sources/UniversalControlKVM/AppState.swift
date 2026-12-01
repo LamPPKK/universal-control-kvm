@@ -106,11 +106,15 @@ public final class AppState: ObservableObject {
         didSet {
             UserDefaults.standard.set(windowsResolution.rawValue, forKey: Keys.windowsResolution)
             if !isApplyingProfile {
+                windowsTopology = nil
+                isWindowsTopologyAutoDetected = false
+                let presetTopo = windowsResolution.defaultTopology
+                interceptor.windowsTopology = presetTopo
                 let snapped = EdgeNavigator.snapWindowsRect(
                     proposedX: windowsRect.minX,
                     proposedY: windowsRect.minY,
-                    winWidth: windowsResolution.width,
-                    winHeight: windowsResolution.height,
+                    winWidth: Double(presetTopo.virtualWidth),
+                    winHeight: Double(presetTopo.virtualHeight),
                     macDisplays: macDisplays
                 )
                 updateWindowsRect(snapped)
@@ -119,6 +123,12 @@ public final class AppState: ObservableObject {
     }
     @Published public private(set) var macDisplays: [ScreenRect] = []
     @Published public var windowsRect: ScreenRect
+    @Published public var windowsTopology: WindowsDisplayTopology?
+    @Published public private(set) var isWindowsTopologyAutoDetected: Bool = false
+
+    public var effectiveWindowsTopology: WindowsDisplayTopology {
+        windowsTopology ?? windowsResolution.defaultTopology
+    }
     @Published public var mouseMode: MouseTrackingMode {
         didSet {
             UserDefaults.standard.set(mouseMode.rawValue, forKey: Keys.mouseMode)
@@ -298,6 +308,7 @@ public final class AppState: ObservableObject {
         let desiredProfileID = defaults.string(forKey: Keys.activeProfileID) ?? ""
         let activeProfile = loadedProfiles.first(where: { $0.id == desiredProfileID }) ?? loadedProfiles[0]
         let activeRes = WindowsResolutionPreset(rawValue: activeProfile.windowsResolutionRaw) ?? .hd1080
+        let activeTopo = activeProfile.windowsTopology ?? activeRes.defaultTopology
         let activeHotkey = HotkeyPreset(rawValue: activeProfile.hotkeyPresetRaw) ?? .ctrlOptW
         let activeMouseMode = MouseTrackingMode(rawValue: activeProfile.mouseModeRaw) ?? .universalAbsolute
 
@@ -308,15 +319,15 @@ public final class AppState: ObservableObject {
             initialWinRect = EdgeNavigator.snapWindowsRect(
                 proposedX: savedX,
                 proposedY: savedY,
-                winWidth: activeRes.width,
-                winHeight: activeRes.height,
+                winWidth: Double(activeTopo.virtualWidth),
+                winHeight: Double(activeTopo.virtualHeight),
                 macDisplays: initialDisplays
             )
         } else {
             initialWinRect = EdgeNavigator.presetWindowsRect(
                 edge: .right,
-                winWidth: activeRes.width,
-                winHeight: activeRes.height,
+                winWidth: Double(activeTopo.virtualWidth),
+                winHeight: Double(activeTopo.virtualHeight),
                 macDisplays: initialDisplays
             )
         }
@@ -336,6 +347,8 @@ public final class AppState: ObservableObject {
         self.windowsResolution = activeRes
         self.macDisplays = initialDisplays
         self.windowsRect = initialWinRect
+        self.windowsTopology = activeProfile.windowsTopology
+        self.isWindowsTopologyAutoDetected = (activeProfile.windowsTopology != nil)
         self.mouseMode = activeMouseMode
         self.edgePushThreshold = activeProfile.edgePushThreshold
         self.autoConnect = savedAutoConnect
@@ -358,6 +371,7 @@ public final class AppState: ObservableObject {
         self.interceptor.smartClipboardPasteEnabled = self.smartClipboardPaste
         self.interceptor.cachedMacDisplays = initialDisplays
         self.interceptor.windowsRect = initialWinRect
+        self.interceptor.windowsTopology = activeTopo
         self.interceptor.mouseMode = activeMouseMode
         self.interceptor.edgePushThreshold = self.edgePushThreshold
 
@@ -386,6 +400,24 @@ public final class AppState: ObservableObject {
                 self.clipboardManager.applyFromWindows(text)
                 self.refreshClipboardPreview()
                 self.statusMessage = "Received \(text.count) chars from Windows via CH9329 HID."
+            }
+        }
+
+        self.controller.onHIDDisplayTopologyReceived = { [weak self] topo in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.windowsTopology = topo
+                self.isWindowsTopologyAutoDetected = true
+                self.interceptor.windowsTopology = topo
+                let snapped = EdgeNavigator.snapWindowsRect(
+                    proposedX: self.windowsRect.minX,
+                    proposedY: self.windowsRect.minY,
+                    winWidth: Double(topo.virtualWidth),
+                    winHeight: Double(topo.virtualHeight),
+                    macDisplays: self.macDisplays
+                )
+                self.updateWindowsRect(snapped)
+                self.statusMessage = "Detected \(topo.monitors.count) Windows display(s) (\(topo.virtualWidth)×\(topo.virtualHeight))."
             }
         }
 
@@ -549,11 +581,12 @@ public final class AppState: ObservableObject {
         let displays = Self.fetchMacDisplays()
         macDisplays = displays
         interceptor.cachedMacDisplays = displays
+        let topo = effectiveWindowsTopology
         let snapped = EdgeNavigator.snapWindowsRect(
             proposedX: windowsRect.minX,
             proposedY: windowsRect.minY,
-            winWidth: windowsResolution.width,
-            winHeight: windowsResolution.height,
+            winWidth: Double(topo.virtualWidth),
+            winHeight: Double(topo.virtualHeight),
             macDisplays: displays
         )
         updateWindowsRect(snapped)
@@ -594,7 +627,8 @@ public final class AppState: ObservableObject {
             edgePushThreshold: edgePushThreshold,
             showModeHUD: showModeHUD,
             fullSideCrossing: fullSideCrossing,
-            smartClipboardPaste: smartClipboardPaste
+            smartClipboardPaste: smartClipboardPaste,
+            windowsTopology: windowsTopology
         )
     }
 
@@ -637,6 +671,10 @@ public final class AppState: ObservableObject {
         universalControlEnabled = profile.universalControlEnabled
         let targetRes = WindowsResolutionPreset(rawValue: profile.windowsResolutionRaw) ?? .hd1080
         windowsResolution = targetRes
+        windowsTopology = profile.windowsTopology
+        isWindowsTopologyAutoDetected = (profile.windowsTopology != nil)
+        let activeTopo = profile.windowsTopology ?? targetRes.defaultTopology
+        interceptor.windowsTopology = activeTopo
         mouseMode = MouseTrackingMode(rawValue: profile.mouseModeRaw) ?? .universalAbsolute
         edgePushThreshold = profile.edgePushThreshold
         showModeHUD = profile.showModeHUD
@@ -648,15 +686,15 @@ public final class AppState: ObservableObject {
             snapped = EdgeNavigator.snapWindowsRect(
                 proposedX: ox,
                 proposedY: oy,
-                winWidth: targetRes.width,
-                winHeight: targetRes.height,
+                winWidth: Double(activeTopo.virtualWidth),
+                winHeight: Double(activeTopo.virtualHeight),
                 macDisplays: macDisplays
             )
         } else {
             snapped = EdgeNavigator.presetWindowsRect(
                 edge: .right,
-                winWidth: targetRes.width,
-                winHeight: targetRes.height,
+                winWidth: Double(activeTopo.virtualWidth),
+                winHeight: Double(activeTopo.virtualHeight),
                 macDisplays: macDisplays
             )
         }
@@ -723,10 +761,11 @@ public final class AppState: ObservableObject {
     }
 
     public func snapWindows(to edge: WindowsEdge) {
+        let topo = effectiveWindowsTopology
         let snapped = EdgeNavigator.presetWindowsRect(
             edge: edge,
-            winWidth: windowsResolution.width,
-            winHeight: windowsResolution.height,
+            winWidth: Double(topo.virtualWidth),
+            winHeight: Double(topo.virtualHeight),
             macDisplays: macDisplays
         )
         updateWindowsRect(snapped)
