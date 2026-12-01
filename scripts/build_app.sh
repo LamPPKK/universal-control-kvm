@@ -24,8 +24,14 @@ fi
 rm -rf "${BUNDLE_DIR}"
 mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 
+if [[ ! -f "${ROOT_DIR}/Resources/AppIcon.icns" ]]; then
+    echo "Generating AppIcon.icns..."
+    swift "${ROOT_DIR}/scripts/generate_icon.swift"
+fi
+
 cp "${BIN_PATH}" "${MACOS_DIR}/${PRODUCT_NAME}"
 chmod +x "${MACOS_DIR}/${PRODUCT_NAME}"
+cp "${ROOT_DIR}/Resources/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
 
 cat > "${CONTENTS_DIR}/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -38,6 +44,8 @@ cat > "${CONTENTS_DIR}/Info.plist" <<'EOF'
     <string>Universal Control KVM</string>
     <key>CFBundleExecutable</key>
     <string>UniversalControlKVM</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.lamppkk.UniversalControlKVM</string>
     <key>CFBundleInfoDictionaryVersion</key>

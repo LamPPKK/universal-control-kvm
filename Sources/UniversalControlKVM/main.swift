@@ -66,10 +66,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             symbolName = "desktopcomputer"
             title = " WIN"
         } else if isConnected {
-            symbolName = "keyboard"
+            symbolName = "display.2"
             title = " MAC"
         } else {
-            symbolName = "keyboard"
+            symbolName = "display.2"
             title = ""
         }
 
